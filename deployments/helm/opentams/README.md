@@ -250,7 +250,7 @@ and `/metrics` on `server.port`.
 | `gc.pollInterval` | `15m` | `GC_POLL_INTERVAL` |
 | `gc.batchSize` | `1000` | `GC_BATCH_SIZE` (1..1000) |
 | `gc.allocationGrace` | `5m` | `GC_ALLOCATION_GRACE` |
-| `gc.resources` | `{}` | Container resources of the GC pods |
+| `gc.resources` | requests 100m/128Mi, limits 500m/256Mi | Container resources of the GC pods |
 
 Operator procedures and alerts: [`docs/runbooks/gc.md`](../../../docs/runbooks/gc.md).
 

@@ -101,7 +101,14 @@ gc:
   pollInterval: 15m       # GC_POLL_INTERVAL
   batchSize: 1000         # GC_BATCH_SIZE (1..1000)
   allocationGrace: 5m     # GC_ALLOCATION_GRACE
-  resources: {}
+  # Requests are set so that a namespace ResourceQuota on requests accepts the pods.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
 
 # -- Service
 service:

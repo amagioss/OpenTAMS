@@ -524,3 +524,20 @@ func TestNotesNetworkPolicyMonitoringWarningWithoutGC(t *testing.T) {
 		t.Errorf("NOTES names the GC pods, but gc.enabled is false\n%s", notes)
 	}
 }
+
+func TestGCDefaultResources(t *testing.T) {
+	docs := render(t)
+	container := gcContainer(t, find(t, docs, "Deployment", gcFullname))
+	want := map[string]map[string]string{
+		"requests": {"cpu": "100m", "memory": "128Mi"},
+		"limits":   {"cpu": "500m", "memory": "256Mi"},
+	}
+	for kind, values := range want {
+		got := stringMap(container, "resources", kind)
+		for name, value := range values {
+			if got[name] != value {
+				t.Errorf("GC container resources.%s.%s = %q, want %q", kind, name, got[name], value)
+			}
+		}
+	}
+}

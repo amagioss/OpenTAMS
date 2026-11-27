@@ -227,7 +227,7 @@ The database and object-store settings are the same as for `serve` (`docs/config
 | `gc.pollInterval` | `15m` | `GC_POLL_INTERVAL` |
 | `gc.batchSize` | `1000` | `GC_BATCH_SIZE` |
 | `gc.allocationGrace` | `5m` | `GC_ALLOCATION_GRACE` |
-| `gc.resources` | `{}` | Container resources of the GC pods |
+| `gc.resources` | requests `cpu: 100m`, `memory: 128Mi`; limits `cpu: 500m`, `memory: 256Mi` | Container resources of the GC pods. The requests let the pods start in a namespace with a ResourceQuota on requests. |
 
 The GC pods use the labels `app.kubernetes.io/name: <name>-gc` and `app.kubernetes.io/instance: <release>`. The metadata of each GC object uses `opentams.gcLabels` (logic model section 12.2). The GC Service has the `prometheus.io/*` scrape annotations when `serviceMonitor.enabled` is false, as the API Service has.
 
