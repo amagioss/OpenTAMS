@@ -32,6 +32,9 @@ import (
 	"github.com/amagioss/opentams/internal/objtest"
 )
 
+// Test plan section 7: the gc command as a process (exit codes, the
+// admin listener, readiness and shutdown), the real metastore and MinIO.
+
 var (
 	gcMinIOOnce sync.Once
 	gcMinIO     *objtest.MinIO
