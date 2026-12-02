@@ -93,6 +93,23 @@ migration:
       cpu: 200m
       memory: 128Mi
 
+# -- Object garbage collector (`opentams gc`), a separate Deployment.
+# Set replicaCount to 0 to stop the GC without removing its resources.
+gc:
+  enabled: true
+  replicaCount: 1
+  pollInterval: 15m       # GC_POLL_INTERVAL
+  batchSize: 1000         # GC_BATCH_SIZE (1..1000)
+  allocationGrace: 5m     # GC_ALLOCATION_GRACE
+  # Requests are set so that a namespace ResourceQuota on requests accepts the pods.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
 # -- Service
 service:
   type: ClusterIP
