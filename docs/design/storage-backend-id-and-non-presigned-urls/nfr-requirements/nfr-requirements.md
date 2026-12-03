@@ -49,18 +49,18 @@ The functional rules are in [`../functional-design/business-rules.md`](../functi
 
 | Area | Rules |
 |---|---|
-| Storage backend identity and registry | BR-SB-01 to BR-SB-08 |
+| Storage backend identity and registry | BR-SB-01 to BR-SB-09 |
 | `/service/storage-backends` | BR-SB-10 to BR-SB-12 |
 | Allocation (`storage_id`, `presigned`) | BR-SB-20 to BR-SB-25 |
 | URL construction | BR-SB-30 to BR-SB-34 |
 | `get_urls` projection | BR-SB-40 to BR-SB-48 |
 | Upgrade and identity changes | BR-SB-50 to BR-SB-53 |
 | `tamsctl` and tools | BR-SB-60 to BR-SB-63 |
-| Errors | BR-SB-70 to BR-SB-71 |
+| Errors | BR-SB-70 to BR-SB-72 |
 
 *Decision: derive the ID from the normalised endpoint and the bucket. `OPENTAMS_OBJECT_STORE_ID` can override it. Rationale: the ID tells a Client where the bytes are. The endpoint and the bucket give that place, so a change of either one gives a new ID. Upstream ADR-0032 selects UUID identifiers (option 2c) and backends that the deployment configures (option 6a). It does not define how to make the UUID. Region, provider, and product are metadata, and a correction to them must not change the ID. Rejected: a mandatory ID (more configuration for every operator). Rejected: the old provider, region, and bucket input.*
 
-*Decision: controlled `get_urls` carry the effective ID of the default backend. The read path does not read `objects.storage_id`. Rationale: when the operator follows the upgrade procedure, the result is the same as a read of the row. It costs no query, and a missed upgrade step affects only the GC, not reads. Rejected: a join onto `objects` for each segment. It adds a join on the busiest read, and a missed upgrade step removes all controlled `get_urls`. The multi-backend change adds the join, where it is necessary.*
+*Decision: controlled `get_urls` carry the effective ID of the default backend. The read path does not read `objects.storage_id`. Rationale: when the operator follows the upgrade procedure, the result is the same as a read of the row. It costs no query, and a missed step of the upgrade procedure affects only the GC, not reads. That is true for the upgrade, where the bytes stay in the same bucket. After a move to a new, empty bucket, old controlled segments are not readable until the operator copies their bytes (BR-SB-52). Rejected: a join onto `objects` for each segment. It adds a join on the busiest read, and a missed upgrade step removes all controlled `get_urls`. The multi-backend change adds the join, where it is necessary.*
 
 *Decision: implement `verbose_storage`, `accept_get_urls`, and `accept_storage_ids` in this change. Rationale: they are in the projection function that this change rewrites, and the documentation already says that they are implemented. Rejected: `verbose_storage` only (the documented conformance decreases). Rejected: none (non-verbose output breaks the upstream rule).*
 
@@ -90,12 +90,13 @@ The functional rules are in [`../functional-design/business-rules.md`](../functi
 
 ## 5. Reliability
 
-- **NFR-SB-R1**: A configuration that is not valid stops `serve` and `gc` at startup with exit code 1 (BR-SB-02, BR-SB-03). `/readyz` never becomes ready, so a rolling update stops at the first new pod.
+- **NFR-SB-R1**: A configuration that is not valid stops `serve`, `gc`, and each `migrate` subcommand at startup with exit code 1 (BR-SB-02, BR-SB-03). Each command validates the full configuration (each one calls `config.Load`). In Helm, the migrate Job is a `pre-install,pre-upgrade` hook (`deployments/helm/opentams/templates/migrate-job.yaml:10`) and gets the same environment as the other pods. Thus with `migration.enabled: true` (the default), `helm upgrade` stops at the hook, before a pod changes. With `migration.enabled: false`, `/readyz` of the first new pod never becomes ready, so the rolling update stops there.
 - **NFR-SB-R2**: The base URL of the backend is resolved one time at startup. A resolution error stops the process (BR-SB-30). No request can fail because of endpoint resolution.
 - **NFR-SB-R3**: If the operator does not rewrite the rows at upgrade, reads continue to work. The GC skips the rows with the old ID. The gauge `opentams_gc_backlog{state="unknown_storage"}` counts them only after they are released or expired (BR-SB-51).
 - **NFR-SB-R4**: Endpoint normalisation removes the default port. Two strings for one store (for example `https://minio` and `https://minio:443`) give one ID (BR-SB-04).
 - **NFR-SB-R5**: Unsigned URLs and `presigned=false` do not depend on the signing credentials. If the credentials are not available, only presigned entries and presigned `put_url`s fail.
 - **NFR-SB-R6**: The contract tells a Client that gets `object-not-allocated` or `object-deleting` to allocate a new `object_id`, upload again, and register. The Client never registers the old ID again without a new upload.
+- **NFR-SB-R7**: A re-request never changes the `storage_id` of an allocation. A re-request for an allocation of a different backend gets 400 `object-wrong-storage`, and the row does not change (BR-SB-24).
 
 *Decision: the lifecycle rule for incomplete multipart uploads is in the operator documentation only. Rationale: it is a bucket setting of the operator. GC cannot see incomplete uploads. Rejected: a change to the reference Terraform in this change.*
 
@@ -121,6 +122,7 @@ The functional rules are in [`../functional-design/business-rules.md`](../functi
 - **NFR-SB-S4**: A new runbook R8 in `docs/runbooks/gc.md` gives the procedure to change the storage identity. It names each change that gives a new ID. It gives the decision "did the bytes move?", the order of the steps, the forward and reverse SQL, and the checks after the change.
 - **NFR-SB-S5**: `docs/configuration.md` tells the operator that a change of `OBJECT_STORE_ENDPOINT`, `OBJECT_STORE_BUCKET`, or `OPENTAMS_OBJECT_STORE_ID` changes the storage ID, and links to R8. It gives the lifecycle rule for incomplete multipart uploads.
 - **NFR-SB-S6**: The release notes contain the upgrade procedure (BR-SB-50), the override format rule (BR-SB-02), and the list of breaking changes (BR-SB-53).
+- **NFR-SB-S7**: If the S3 client gets its endpoint from the AWS SDK settings and not from `OBJECT_STORE_ENDPOINT`, `serve` and `gc` log one WARN at startup. The line does not contain the endpoint (BR-SB-09).
 
 *Decision: R8 is a procedure in `docs/runbooks/gc.md`, not a new file. Rationale: the risk of an identity change is a GC risk (the GC matches rows by ID), and the alert `GCUnknownStorage` already leads to that file. The file already has procedures (R6, R7). Rejected: a new runbook file (useful later, when more backend procedures exist). Rejected: only a step in R5 (a planned change is not an alert response).*
 
@@ -143,8 +145,10 @@ The functional rules are in [`../functional-design/business-rules.md`](../functi
 | AC-SB-11 | An empty `accept_storage_ids` returns 400. An uppercase UUID or a version 7 UUID in `accept_storage_ids` returns 400. | TC-SB-074 |
 | AC-SB-12 | With MinIO, an SDK `PUT` with the bucket from `_opentams_store_name` and the key `object_id` stores an object that a registered segment then serves through its unsigned and presigned entries. | TC-SB-090 |
 | AC-SB-13 | `serve` and `gc` log the same `storage_id` for the same configuration, and the GC sweeps rows with that ID. | TC-SB-080, TC-SB-081 |
-| AC-SB-14 | `tamsctl` sends `presigned=false`, an empty `accept_get_urls`, `storage_id`, and `presigned` in the body when the user gives the flags. `tamsctl service storage-backends` calls `GET /service/storage-backends`. | TC-SB-100 to TC-SB-104 |
+| AC-SB-14 | `tamsctl` sends `presigned=false`, an empty `accept_get_urls`, `storage_id`, and `presigned` in the body when the user gives the flags. `tamsctl service storage-backends` calls `GET /service/storage-backends`. Each new flag and command has the help text of the interface spec, section 4. | TC-SB-100 to TC-SB-105 |
 | AC-SB-15 | `make api-check` passes after the schema backport and the regeneration. | TC-SB-120 |
+| AC-SB-16 | A re-request of an `object_ids` entry whose allocation row has a different `storage_id` returns 400 `object-wrong-storage` and does not change the row. An absent `storage_id` means the default backend. A different flow returns `object-wrong-flow` first. A re-request with a different `presigned` value succeeds and uses the new value. | TC-SB-058, TC-SB-059, TC-SB-076, TC-SB-085, TC-SB-086, TC-SB-093, TC-SB-094 |
+| AC-SB-17 | With an empty `OBJECT_STORE_ENDPOINT` and an SDK endpoint setting, startup logs one WARN without the value, and the ID is the ID for no endpoint. With `OBJECT_STORE_ENDPOINT` set, there is no WARN. | TC-SB-083, TC-SB-084 |
 
 ## 9. Deferred items and open questions
 

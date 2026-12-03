@@ -18,7 +18,11 @@ status: Draft
   - `TestGetStorageBackends_returnsBackendFromConfig` (`internal/httpx/handlers/root_test.go:70`) becomes TC-SB-040.
   - `Test_GenerateDownloadURL_*` (`internal/objectstore/objectstore_test.go:338-400`) become TC-SB-031 to TC-SB-035.
   - The tests in `internal/service/storage/storage_test.go` and `allocation_test.go` that call `New` with a storage ID string use a registry.
-  - `tools/opentamsassemble/main_test.go`: the `s3://` cases become TC-SB-110.
+  - `tools/opentamsassemble/main_test.go:20`: the `s3://` case is in `Test_isFetchableURL`, not in a `pickGetURL` test. Keep it: an `s3://` URL stays not fetchable. TC-SB-110 is a new test.
+  - `cmd/opentams/gc_integration_test.go:226`, `:241`, and `:283` insert `storage_id = 'default'` and expect the GC to delete the row. The derived ID of the test environment is not `default`. Set `OPENTAMS_OBJECT_STORE_ID=0b6e6c62-8f3a-4c1e-9d2b-6a1f0e3c5d77` in `newGCEnv` (line 71), and insert that value.
+  - `cmd/opentams/gc_e2e_integration_test.go:41` calls `newAPIServer(e.cfg, log, reg, pool, obj)`. Add the registry parameter (business logic model, section 9.2).
+  - `Test_SCN_HTTP_15d_…`, `Test_SCN_HTTP_15e_…`, `Test_SCN_HTTP_19_…`, and `Test_SCN_HTTP_36_…` (`internal/httpx/handlers/segments_test.go:772`, `:809`, `:854`, `:1226`) read `generateDownloadCnt`. The counter becomes a count of `PresignGetURL` calls. The expected values do not change: one call for each controlled segment, and none for a BYOS segment.
+  - The fake `fakeObjectStore` (`internal/httpx/handlers/mock_test.go:19-72`) becomes a fake of `storagebackend.URLs` (method `GenerateDownloadURL` at line 43). The perf test (`segments_perf_test.go:196-197`, build tag `perf`) uses the same fake through `handlers.New`, and gets a registry over it.
   - `internal/config/config_test.go:745-761` expects the default `default` and accepts the override `store-b`. The default becomes `""` (TC-SB-001), and `store-b` becomes a case of TC-SB-006.
   - Each `handlers.New` call in the handler tests passes a registry or `nil` in place of the object store.
 - Do not change `internal/objectstore/objectstore_legacy_test.go` (build tag `legacy_objectstore`).
@@ -40,6 +44,8 @@ Fixtures:
 | Object ID | `1b7f0d3e-4c55-4a8e-9a43-0f6f7e1c2d90` |
 
 The derived IDs are `uuid.NewSHA1(6ba7b810-9dad-11d1-80b4-00c04fd430c8, input)`. A test must compare with these literal values, not with a value that the code under test computes.
+
+Exception: TC-SB-080. The port of the MinIO container is random (`internal/objtest/objtest.go:80`), so no literal value is possible. The test computes the expected ID with `uuid.NewSHA1(ns, []byte(endpoint + "/" + bucket))` directly, from the endpoint string of the container. It does not call `storagebackend.EffectiveID`.
 
 ## 1. Configuration (`internal/config`, unit)
 
@@ -186,11 +192,39 @@ The derived IDs are `uuid.NewSHA1(6ba7b810-9dad-11d1-80b4-00c04fd430c8, input)`.
 - A read-only flow with an unknown `storage_id` gives 403 `read-only`. A request over the size bound with an unknown `storage_id` gives the size error.
 - Rule: BR-SB-20.
 
+### TC-SB-058: `object-wrong-storage` mapping
+- Given: a fake `AllocateObjects` that returns `&metastore.ObjectError{ID: "obj-1", Err: metastore.ErrObjectWrongStorage}`.
+- Then: an `AppError` with code `object-wrong-storage`, status 400, and the detail `object_id "obj-1" is allocated to a different storage backend; use a new object_id`.
+- Rule: BR-SB-72.
+
+### TC-SB-059: an absent `storage_id` in `object_ids` mode
+- Given: a registry with the backend `a6259891-…`.
+- When: `AllocateStorage` with `ObjectIDs = ["obj-1"]` and `StorageID = ""`.
+- Then: `AllocateParams.StorageID` is `a6259891-…`, and `Requested` is true.
+- Rule: BR-SB-24 (the strict reading).
+
+## 4a. Metastore (`internal/metastore`, integration)
+
+### TC-SB-085: a re-request for a different backend
+- Given: an allocation row for flow F and object `obj-1` with `storage_id = 'S1'`. Record its `expires_at`.
+- When: `AllocateObjects` with `Requested = true`, flow F, `StorageID = 'S2'`, and `IDs = ["obj-1"]`.
+- Then: an `*ObjectError` with `ErrObjectWrongStorage`. The row has `storage_id = 'S1'` and the recorded `expires_at`.
+- When: the same call with `StorageID = 'S1'`.
+- Then: no error. `expires_at` is later. `storage_id` is `'S1'`.
+- Rule: BR-SB-24, NFR-SB-R7.
+
+### TC-SB-086: the sequence of the checks
+- A row for a different flow and a different storage ID gives `ErrObjectWrongFlow`.
+- A row with `deleting = true`, the same flow, and a different storage ID gives `ErrObjectDeleting`.
+- In each case the row does not change.
+- Rule: BR-SB-24.
+
 ## 5. Handlers (`internal/httpx/handlers`, unit)
 
 ### TC-SB-040: `/service/storage-backends` body
 - Given: the registry of TC-SB-021 with the MinIO endpoint.
 - Then: 200 and a list with one item: `id` `a6259891-…`, `default_storage` `true`, `label`, `provider`, `region`, `store_product`, `store_type` `http_object_store`, and both tags. No `availability_zone`.
+- Read the tag values from the response encoded with `json.Marshal`, or with `AsTags0()` and `require.NoError`. Each value is a JSON string.
 - Rule: BR-SB-10.
 
 ### TC-SB-041: no endpoint tag for AWS
@@ -230,6 +264,7 @@ The derived IDs are `uuid.NewSHA1(6ba7b810-9dad-11d1-80b4-00c04fd430c8, input)`.
 
 ### TC-SB-071: verbose fields
 - `verbose_storage=true`: each controlled entry has `storage_id`, `provider`, `region`, `store_type`, `store_product`, and `tags` with the values of the backend. No `controlled` key. No `availability_zone` key.
+- Read the tag values as in TC-SB-040.
 - Rule: BR-SB-44.
 
 ### TC-SB-072: non-verbose fields
@@ -252,6 +287,17 @@ The derived IDs are `uuid.NewSHA1(6ba7b810-9dad-11d1-80b4-00c04fd430c8, input)`.
 - A fake that fails for each object ID, and a page of 3 controlled segments: exactly one WARN line, with `failed_segments` 3 and the `object_id` of the first segment.
 - Rule: BR-SB-48, BR-SB-46.
 
+### TC-SB-076: `object-wrong-storage` response
+- Body `{"object_ids": ["obj-1"]}` with a service that returns the error of TC-SB-058.
+- Then: 400, `Content-Type: application/problem+json`, type `https://github.com/amagioss/opentams/problems/object-wrong-storage`, and title `Object Allocated to Another Storage Backend`. One WARN line `AllocateStorage rejected`.
+- Rule: BR-SB-72.
+
+### TC-SB-077: a nil registry and a BYOS page
+- Given: `handlers.New` with a nil registry. A page with one BYOS segment (one stored entry, label `my-cdn`).
+- Then: 200, no panic. The entry has `controlled: false`.
+- `Test_SCN_HTTP_13_…` already covers the empty page. It does not change.
+- Rule: business logic model section 7.1 (Rule A), section 7.3.
+
 ## 6. Request validation (`internal/server`, unit with the real OpenAPI validator)
 
 ### TC-SB-074: values that the validator rejects
@@ -266,20 +312,36 @@ The derived IDs are `uuid.NewSHA1(6ba7b810-9dad-11d1-80b4-00c04fd430c8, input)`.
 ## 7. Process tests (`cmd/opentams`, integration)
 
 ### TC-SB-080: `serve` and `gc` log the same ID
-- Given: the same environment for both, with the MinIO endpoint of the test container.
-- Then: the startup line `storage backend` of each process has the same `storage_id`, equal to the derived ID of the test values, and `id_source: derived`.
+- Given: the environment of `newGCEnv`, with `OPENTAMS_OBJECT_STORE_ID` set to `""` (the test needs the derived ID). The endpoint is the MinIO endpoint of the test container.
+- When: for `gc`, `runGC` with `once = true` and a `zaptest/observer` logger. For `serve`, `openBackends` with the configuration and the object store that `serve` uses, and an observer logger. `serve` builds its process logger itself (`cmd/opentams/serve.go:62`), so a test cannot read the line of `serve` directly.
+- Then: each startup line `storage backend` has the same `storage_id` and `id_source: derived`. The `storage_id` equals the ID that the test computes (the exception in section 0).
 - Rule: BR-SB-01, BR-SB-07.
 
 ### TC-SB-081: the GC uses the effective ID
-- Given: a released object row with `storage_id` = the derived ID, and a released object row with `storage_id = 'default'`. Both keys exist in the bucket.
-- When: `opentams gc --once`.
-- Then: the first row and its key are deleted. The second row and its key stay. The gauge `opentams_gc_backlog{sweep="released",state="unknown_storage"}` is 1.
+- Given: the environment of `newGCEnv` (with the override `0b6e6c62-…`). A released object row with `storage_id = '0b6e6c62-8f3a-4c1e-9d2b-6a1f0e3c5d77'`, and a released object row with `storage_id = 'default'`. Both keys exist in the bucket.
+- When: the GC runs in loop mode (`startGC`, and a scrape of `/metrics` as `Test_TC_GC_125_…` does at `cmd/opentams/gc_integration_test.go:311-320`). `gc --once` opens no admin listener (`cmd/opentams/gc.go:154-156`), so its gauge cannot be read.
+- Then: eventually, the first row and its key are deleted. The second row and its key stay. A scrape of `/metrics` contains `opentams_gc_backlog{sweep="released",state="unknown_storage"} 1`.
 - Rule: BR-SB-06, BR-SB-51.
 
 ### TC-SB-082: a configuration that is not valid stops the process
-- `OPENTAMS_OBJECT_STORE_ID=default`: `serve` and `gc --once` exit with code 1. The log has the error text of BR-SB-71.
-- `OBJECT_STORE_ENDPOINT=https://AKIA123:s3cr3t@minio:9000`: exit code 1. No log line contains `s3cr3t`.
-- Rule: BR-SB-02, BR-SB-03, NFR-SB-R1.
+- Level: unit. `config.Load` fails before the process opens the database or the store.
+- Run each case through `newRootCmd()` with `SetArgs` for `serve`, for `gc --once`, and for `migrate version`. `loadConfig` logs with a logger that a test cannot inject (`cmd/opentams/setup.go:20-32`). Thus the test examines the error that `root.Execute()` returns, and the bytes written to `os.Stderr`. Replace `os.Stderr` with an `os.Pipe` while `Execute` runs. `zap.NewProduction()` opens `stderr` when `loadConfig` builds it, so it writes to the pipe.
+- `OPENTAMS_OBJECT_STORE_ID=default`: `Execute` returns an error that contains the error text of BR-SB-71, for each command.
+- `OBJECT_STORE_ENDPOINT=https://AKIA123:s3cr3t@minio:9000`: `Execute` returns an error for each command. Neither the error nor the stderr bytes contain `s3cr3t`.
+- Rule: BR-SB-02, BR-SB-03, BR-SB-71, NFR-SB-R1.
+
+### TC-SB-083: an SDK endpoint setting gives one WARN
+- Level: unit. `NewS3Store` makes no network call.
+- Given: `OBJECT_STORE_BUCKET=media-prod`, `OBJECT_STORE_ENDPOINT` empty, `AWS_ENDPOINT_URL_S3=http://sdk-endpoint.invalid:9000`, and `AWS_CONFIG_FILE` set to an empty temporary file. Static credentials. Remove each other SDK endpoint variable from the environment: call `t.Setenv(name, "")` (for the restore), then `os.Unsetenv(name)`. The SDK tests if a variable is present (`os.LookupEnv`), so an empty value is not the same as no variable.
+- When: `NewS3Store`, then `openBackends` with a `zaptest/observer` logger.
+- Then: `EndpointFromSDK()` is true. Exactly one WARN line with the message `object store endpoint set by AWS SDK settings: storage_id and tags assume AWS S3. Set OBJECT_STORE_ENDPOINT if the store is not AWS S3` and the field `check` of BR-SB-09. No field of any line contains `sdk-endpoint.invalid`. The startup line `storage backend` has the ID of no endpoint for the bucket (fixture `524d8b42-…` for `media-prod`).
+- Repeat with `AWS_ENDPOINT_URL` in place of `AWS_ENDPOINT_URL_S3`. The result is the same.
+- Rule: BR-SB-09, NFR-SB-S7.
+
+### TC-SB-084: no WARN when `OBJECT_STORE_ENDPOINT` is set
+- Given: `OBJECT_STORE_BUCKET=media-prod`, `OBJECT_STORE_ENDPOINT=http://minio:9000`, and `AWS_ENDPOINT_URL_S3=http://sdk-endpoint.invalid:9000`. The rest as TC-SB-083.
+- Then: `EndpointFromSDK()` is false. No WARN line. The startup line has the fixture ID `a6259891-…`.
+- Rule: BR-SB-09.
 
 ## 8. End-to-end tests (integration, PostgreSQL and MinIO, real handlers)
 
@@ -298,6 +360,19 @@ The derived IDs are `uuid.NewSHA1(6ba7b810-9dad-11d1-80b4-00c04fd430c8, input)`.
 - Steps: allocate with `presigned: false`. Sign a `PUT` to `put_url.url` with `v4.Signer` and the MinIO credentials. Register.
 - Then: the `PUT` returns 200. The registration succeeds.
 - Rule: BR-SB-21, interface spec section 2.3.
+
+### TC-SB-093: a re-request for an allocation with an old ID
+- Given: `serve` with the MinIO container. An allocation row for flow F and object `obj-1` with `storage_id = 'default'` (an old pod wrote it). Record its `expires_at`.
+- When: `POST /flows/F/storage` with `{"object_ids": ["obj-1"]}` (no `storage_id`).
+- Then: 400 with type `…/object-wrong-storage`. The row has `storage_id = 'default'` and the recorded `expires_at`.
+- When: the forward SQL of BR-SB-50 runs for `'default'`, and the client sends the same request again.
+- Then: 201. The row has the effective ID and a later `expires_at`.
+- Rule: BR-SB-24, BR-SB-50.
+
+### TC-SB-094: a re-request with a different `presigned` value
+- Steps: `POST /flows/F/storage` with `{"object_ids": ["obj-2"]}` (presigned). Record `expires_at`. Then `POST` with `{"object_ids": ["obj-2"], "presigned": false}`.
+- Then: the first response has `"presigned": true` and a URL with a query. The second response has no `presigned` key, the unsigned URL, and the same `object_id`. `expires_at` is later. `storage_id` of the row does not change.
+- Rule: BR-SB-21, BR-SB-24.
 
 ### TC-SB-092: presigned flow does not change
 - Steps: allocate with no `presigned`. `PUT` to `put_url.url` with `put_url.content-type`. Register. Read entry 0.
@@ -328,10 +403,16 @@ The derived IDs are `uuid.NewSHA1(6ba7b810-9dad-11d1-80b4-00c04fd430c8, input)`.
 - The server gets `GET /service/storage-backends`. With `-o table`, the output has one row and the column `id` first.
 - Rule: BR-SB-62.
 
+### TC-SB-105: help texts
+- For each row of the help text table in interface spec section 4: the `Usage` of the flag (`cmd.Flags().Lookup(name).Usage`), or the `Short` of the command, equals the text of the table.
+- Rule: NFR-SB-U5.
+
 ## 10. Tools (unit)
 
 ### TC-SB-110: `pickGetURL`
+- A new test for each tool. `Test_isFetchableURL` does not change.
 - For each tool: entries `[unsigned http, presigned https]` give the presigned URL. Entries `[unsigned https]` give that URL. Entries `[s3://…]` give `""`.
+- `opentamsassemble` only: entries `[presigned "file:///etc/passwd", unsigned https]` give the unsigned URL. Entries `[presigned "http:///seg/1.ts"]` (no host) give `""`.
 - Rule: BR-SB-63.
 
 ## 11. API contract
@@ -369,5 +450,7 @@ The derived IDs are `uuid.NewSHA1(6ba7b810-9dad-11d1-80b4-00c04fd430c8, input)`.
 | AC-SB-11 | TC-SB-074 |
 | AC-SB-12 | TC-SB-090 |
 | AC-SB-13 | TC-SB-080, TC-SB-081 |
-| AC-SB-14 | TC-SB-100 to TC-SB-104 |
+| AC-SB-14 | TC-SB-100 to TC-SB-105 |
 | AC-SB-15 | TC-SB-120 |
+| AC-SB-16 | TC-SB-058, TC-SB-059, TC-SB-076, TC-SB-085, TC-SB-086, TC-SB-093, TC-SB-094 |
+| AC-SB-17 | TC-SB-083, TC-SB-084 |

@@ -71,6 +71,7 @@ Errors (new):
 |---|---|---|
 | `storage_id` is a valid UUID, and no backend has it | 400 | `https://github.com/amagioss/opentams/problems/unknown-storage-id` |
 | `storage_id` does not match `uuid.json` | 400 | The existing validator response |
+| An `object_ids` entry has an allocation on the same flow for a different backend (BR-SB-24). An absent `storage_id` means the default backend. | 400 | `https://github.com/amagioss/opentams/problems/object-wrong-storage` |
 
 Example:
 
@@ -82,6 +83,17 @@ Example:
   "detail": "storage_id \"0b6e6c62-8f3a-4c1e-9d2b-6a1f0e3c5d77\" is not a Storage Backend of this service. GET /service/storage-backends lists them."
 }
 ```
+
+```json
+{
+  "type": "https://github.com/amagioss/opentams/problems/object-wrong-storage",
+  "title": "Object Allocated to Another Storage Backend",
+  "status": 400,
+  "detail": "object_id \"1b7f0d3e-4c55-4a8e-9a43-0f6f7e1c2d90\" is allocated to a different storage backend; use a new object_id"
+}
+```
+
+For one `object_ids` entry, `object-deleting` comes first, then `object-wrong-flow`, then `object-wrong-storage`. One such entry fails the whole request, and the request changes no allocation.
 
 ### 1.2 `GET /flows/{flowId}/segments`: `get_urls`
 
@@ -194,6 +206,8 @@ Read `GET /service/storage-backends` (section 1.3). Cache the response. Read it 
 
 If `_opentams_endpoint_url` is absent, the store is AWS S3. Use the default endpoint of the storage SDK for `region`, or the endpoint for your network (for example a VPC interface endpoint or a FIPS endpoint).
 
+The tag shows only `OBJECT_STORE_ENDPOINT`. The server can use an AWS SDK endpoint setting for a different endpoint of the same AWS bucket. The tag and the `id` do not show that endpoint (BR-SB-09). `OBJECT_STORE_ENDPOINT` is the only supported way to use a store that is not AWS S3.
+
 ### 2.2 Write: presigned
 
 1. Send `PUT` to `put_url.url` with the object bytes as the body.
@@ -230,7 +244,7 @@ Rules:
 
 Send `POST /flows/{flowId}/segments` with the `object_id` and no `get_urls`. The `X-Idempotency-Key` header is required.
 
-Register after the upload is completed and before the allocation expires (`min_object_timeout` of `GET /service`). To extend an allocation, request the same `object_id` again in `object_ids` mode. The server sets a new expiry time and returns a new `put_url` (BR-GC-03, row 5).
+Register after the upload is completed and before the allocation expires (`min_object_timeout` of `GET /service`). To extend an allocation, request the same `object_id` again in `object_ids` mode. The request must select the same backend as the first request: send the same `storage_id`, or none if the backend is the default. The server sets a new expiry time and returns a new `put_url` (BR-GC-03, row 5). If the allocation belongs to a different backend, the server returns 400 `object-wrong-storage` and does not change the allocation (BR-SB-24). Then allocate a new `object_id`.
 
 The response lists each failed segment in `failed_segments`:
 
@@ -310,6 +324,10 @@ The list is in BR-SB-53. A Client needs no change if all of these statements are
 
 `serve` and `gc` must get the same values of these three variables.
 
+`serve`, `gc`, and each `migrate` subcommand validate these variables at startup. In Helm, the migrate Job is a `pre-install,pre-upgrade` hook (`deployments/helm/opentams/templates/migrate-job.yaml:10`). Thus a value that is not valid stops `helm upgrade` at the hook, before a pod changes (if `migration.enabled` is true, the default).
+
+If `OBJECT_STORE_ENDPOINT` is empty, the AWS SDK can supply an endpoint (`AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3`, or `endpoint_url` in the AWS config file). The ID and the tags ignore it, and startup logs a WARN (BR-SB-09). That endpoint gets no validation, no normalisation, and no forced path-style.
+
 Startup errors (exit code 1):
 
 ```
@@ -331,6 +349,16 @@ tamsctl service storage-backends [-o json|yaml|table]
 
 `tamsctl` sends `presigned`, `accept_get_urls`, and `accept_storage_ids` only when the user gives the flag. It sends the value that the user gives, also `false` or an empty value (BR-SB-60, BR-SB-61).
 
+Help texts (NFR-SB-U5). The flags `--accept-get-urls` and `--accept-storage-ids` of `segment get` keep their help texts (`cmd/tamsctl/segment.go:103-104`).
+
+| Command | Flag | Help text |
+|---|---|---|
+| `storage create` | `--storage-id` | `storage backend id (a UUID from 'tamsctl service storage-backends'); the default backend when not given` |
+| `storage create` | `--presigned` | `true = presigned put_urls, false = unsigned put_urls (sent only when given; the server default is presigned)` |
+| `segment get` | `--presigned` | `filter get_urls: true = presigned only, false = unsigned only (sent only when given)` |
+| `service` | (command) | `Query the service` |
+| `service storage-backends` | (command) | `List the storage backends of the service` |
+
 ## 5. CLI `opentams gc` help text
 
 The entry for `OPENTAMS_OBJECT_STORE_ID` in `opentams gc --help`:
@@ -347,16 +375,17 @@ The entry for `OPENTAMS_OBJECT_STORE_ID` in `opentams gc --help`:
 | Process | Level | Message | Fields |
 |---|---|---|---|
 | `serve`, `gc` | INFO | `storage backend` | `storage_id`, `id_source` (`derived` or `OPENTAMS_OBJECT_STORE_ID`), `label`, `default` |
+| `serve`, `gc` | WARN | `object store endpoint set by AWS SDK settings: storage_id and tags assume AWS S3. Set OBJECT_STORE_ENDPOINT if the store is not AWS S3` | `check: AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_S3, endpoint_url in the AWS config file`. Only when `OBJECT_STORE_ENDPOINT` is empty and the SDK supplied an endpoint. Never the endpoint value (BR-SB-09). |
 | `serve`, `gc` | ERROR | `failed to initialize storage backends` | `error`, `retry_safe: false`, `check: OBJECT_STORE_* variables` |
 | `serve` | INFO | `storage allocated` | `flow_id`, `count`, `storage_id`, `presigned` (the last two are new) |
-| `serve` | WARN | `AllocateStorage rejected` | existing, also for `unknown-storage-id` |
+| `serve` | WARN | `AllocateStorage rejected` | existing, also for `unknown-storage-id` and `object-wrong-storage` |
 | `serve` | WARN | `URL projection: presign failed` | `failed_segments`, `object_id` and `error` of the first failed segment. At most one line for each request. The failed segments keep their unsigned entries (BR-SB-48). |
 
 ## 7. Prometheus metrics and alerts
 
 No new metric. The existing gauge `opentams_gc_backlog{state="unknown_storage"}` shows rows with a storage ID that differs from the effective ID. It counts such rows only after they are released or expired. The documented alert `GCUnknownStorage` (`docs/design/internal-gc/functional-design/interface-spec.md:183`) uses this gauge. Runbook R5 handles the alert. Runbook R8 gives the procedure for a planned identity change.
 
-The counter of service errors gets the new code `unknown-storage-id` as a label value.
+The counter of service errors gets the new codes `unknown-storage-id` and `object-wrong-storage` as label values.
 
 ## 8. Helm chart
 

@@ -28,6 +28,7 @@ At startup, `serve` and `gc` compute the effective ID with the same function, `s
 
 - `ns` is `6ba7b810-9dad-11d1-80b4-00c04fd430c8`.
 - `E` is the normalised endpoint (BR-SB-04). `E` is the empty string when `OBJECT_STORE_ENDPOINT` is not set.
+- `E` comes only from `OBJECT_STORE_ENDPOINT`. The endpoint settings of the AWS SDK are not an input (BR-SB-09).
 - `B` is `OBJECT_STORE_BUCKET`, as given.
 - The result is lowercase.
 
@@ -108,6 +109,27 @@ After `serve` or `gc` builds the registry, it writes one log line at level INFO 
 
 The effective ID changes only when `OPENTAMS_OBJECT_STORE_ID`, the normalised endpoint, or `OBJECT_STORE_BUCKET` changes. A restart with the same values gives the same ID.
 
+### BR-SB-09: The endpoint settings of the AWS SDK
+
+The AWS SDK can take an endpoint from `AWS_ENDPOINT_URL`, from `AWS_ENDPOINT_URL_S3`, or from `endpoint_url` (also in a `services` section) in the AWS config file. If `OBJECT_STORE_ENDPOINT` is empty, the S3 client uses that endpoint (`internal/objectstore/objectstore.go:136-142`, and `resolveBaseEndpoint` in the SDK). If `OBJECT_STORE_ENDPOINT` is set, it replaces the SDK settings.
+
+- The effective ID (BR-SB-01) and the tag `_opentams_endpoint_url` (BR-SB-10) ignore the SDK settings.
+- The URLs use the endpoint of the S3 client. Thus presigned and unsigned URLs go to the endpoint from the SDK settings.
+- An endpoint from the SDK settings gets no validation (BR-SB-03), no normalisation (BR-SB-04), and no forced path-style.
+- `OBJECT_STORE_ENDPOINT` is the only supported way to use a store that is not AWS S3. The SDK settings are for a different endpoint of the same AWS bucket, for example a VPC interface endpoint. The derived ID is correct for that use, because the bucket is the same.
+- The SDK settings alone do not stop startup. A combination that the endpoint resolver rejects stops startup as BR-SB-30 says. An example is `AWS_ENDPOINT_URL` with `AWS_USE_FIPS_ENDPOINT=true`.
+
+If `OBJECT_STORE_ENDPOINT` is empty and `client.Options().BaseEndpoint` is not nil after the S3 client is built, `serve` and `gc` write one WARN line at startup. This condition covers all SDK sources, the AWS config file included. When `OBJECT_STORE_ENDPOINT` is set, there is no WARN.
+
+| Field | Value |
+|---|---|
+| message | `object store endpoint set by AWS SDK settings: storage_id and tags assume AWS S3. Set OBJECT_STORE_ENDPOINT if the store is not AWS S3` |
+| `check` | `AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_S3, endpoint_url in the AWS config file` |
+
+The line never contains the endpoint value (same reason as BR-SB-71).
+
+*Decision: a WARN, and startup continues. Rationale: a VPC endpoint for the same AWS bucket is a correct use, and a startup error breaks it. IRSA sets no endpoint setting. Rejected: a startup error. Rejected: derive `E` from `client.Options().BaseEndpoint`. That gives two endpoint sources, and the ID then depends on the path to the bucket, not on the bucket.*
+
 ## `/service/storage-backends`
 
 ### BR-SB-10: The response body
@@ -166,7 +188,7 @@ When `storage_id` is absent, the server uses the default backend.
 
 ### BR-SB-22: The allocation row gets the backend ID
 
-`AllocateObjects` writes the ID of the selected backend in `allocations.storage_id`. Registration then copies it to `objects.storage_id` (BR-GC-17). No other rule of the GC design changes.
+`AllocateObjects` writes the ID of the selected backend in `allocations.storage_id`. Registration then copies it to `objects.storage_id` (BR-GC-17). BR-SB-24 adds one row to the decision table of BR-GC-03. No other rule of the GC design changes.
 
 ### BR-SB-23: No signature for an unsigned allocation
 
@@ -174,11 +196,29 @@ With `presigned: false`, the storage service makes no signature and no network c
 
 ### BR-SB-24: Re-requests
 
-The decision table of BR-GC-03 does not change. A re-request of an `object_ids` entry can use a different `presigned` value. The response uses the value of the new request.
+The requested backend is the backend of the `storage_id` in the request. If the request has no `storage_id`, the requested backend is the default backend.
+
+This rule adds one row to the decision table of BR-GC-03 (`docs/design/internal-gc/functional-design/business-rules.md:33-46`). The new row comes after row 4 (different flow) and before row 5 (same flow, new expiry):
+
+| # | Condition | Result |
+|---|---|---|
+| 4a | An allocation row for X exists for the same flow, and its `storage_id` is not the ID of the requested backend | Reject the request: 400 `object-wrong-storage` (BR-SB-72) |
+
+- For one ID, the sequence of the checks is: `object-deleting`, then `object-wrong-flow`, then `object-wrong-storage`. Rows 1 to 4 of BR-GC-03 do not change.
+- One rejected ID fails the whole request, as for `object-wrong-flow`. The rejected request changes no row. The `expires_at` of the row stays the same.
+- A re-request never changes the `storage_id` of an allocation row.
+- On success, the requested backend is the backend of the row. Thus the response `storage_id` and the log field `storage_id` (BR-SB-25) name the backend of the row.
+- A re-request can use a different `presigned` value. The response uses the value of the new request.
+
+With one backend, a row has a different `storage_id` only in two cases. An old pod wrote it during the upgrade (BR-SB-50), or the operator changed the identity (BR-SB-52). The Client then uses a new `object_id`.
+
+*Decision: keep re-request rule (a) of ADR-0041, and add the storage check. An absent `storage_id` means the default backend (the strict reading). Rationale: an old presigned PUT URL stays valid until it expires. Registration copies `storage_id` from the allocation row to the object row (BR-GC-17, `internal/metastore/segments.go:41-43`). If a re-request changes the row, the object row can name a store that does not hold the bytes. The bytes in the old store then have no row, and no LIST finds them (ADR-0041). Rejected: change `storage_id` on a re-request (the reason above). Rejected: the backend of the row for an absent `storage_id` (the lenient reading). The ID of the row can be absent from the registry, and then the server cannot make a URL for it. Rejected: `object-exists`. It means "registered" (BR-GC-70, REQ-BEH-25a), and a Client can read it as "skip the upload". Rejected: reject each re-request (the strict upstream reading of "must be new and not already in use"). It breaks REQ-BEH-25a and removes the retry path.*
+
+Upstream TAMS does not define re-requests. ADR-0041 rule (a) is the lenient reading, and ADR-0041 says to examine it again before v1.0.0.
 
 ### BR-SB-25: The allocation log line
 
-The handler writes the existing INFO line `storage allocated` (`internal/httpx/handlers/storage.go:69`) with these fields: `flow_id` (existing), `count` (existing), `storage_id` (the selected backend), and `presigned` (the mode of the response).
+The handler writes the existing INFO line `storage allocated` (`internal/httpx/handlers/storage.go:70`) with these fields: `flow_id` (existing), `count` (existing), `storage_id` (the selected backend), and `presigned` (the mode of the response).
 
 ## URL construction
 
@@ -331,7 +371,7 @@ TAMS gives no rule for a signature error. Rationale: an unsigned URL cannot fail
 
 No migration file changes the rows. The release notes give this procedure:
 
-1. Stop `gc`.
+1. Stop `gc` (runbook R6).
 2. Get the new ID. Start the new `serve` in a test environment with the production values, or compute BR-SB-01.
 3. Run the forward SQL in one transaction:
 
@@ -342,10 +382,23 @@ No migration file changes the rows. The release notes give this procedure:
    COMMIT;
    ```
 
-4. Deploy the new `serve` and `gc`.
-5. Make sure that the startup lines of `serve` and `gc` show the same `storage_id` (BR-SB-07).
+4. Deploy the new `serve`. Keep `gc` stopped (with Helm, keep `gc.replicaCount=0`). Wait until no pod of the old `serve` runs.
+5. Run the forward SQL of step 3 again. The SQL is idempotent. This run moves the rows that old pods wrote after step 3.
+6. Make sure that no row has the old ID. Both counts must be 0:
 
-`<old-id>` is `default`, or the earlier value of `OPENTAMS_OBJECT_STORE_ID`. The release notes also give the reverse SQL, with `<old-id>` and `<new-id>` exchanged.
+   ```sql
+   SELECT (SELECT count(*) FROM objects     WHERE storage_id = '<old-id>') AS objects,
+          (SELECT count(*) FROM allocations WHERE storage_id = '<old-id>') AS allocations;
+   ```
+
+7. Start the new `gc`.
+8. Make sure that the startup lines of `serve` and `gc` show the same `storage_id` (BR-SB-07).
+
+`<old-id>` is `default`, or the earlier value of `OPENTAMS_OBJECT_STORE_ID`. A rollback uses the same steps with the reverse SQL, which has `<old-id>` and `<new-id>` exchanged.
+
+During steps 4 and 5, a re-request for an allocation that an old pod wrote after step 3 gets 400 `object-wrong-storage` (BR-SB-24). The Client can use a new `object_id`. Or it can send the same request again after step 5, because step 5 gives the row the new ID.
+
+*Decision: run the SQL before and after the rollout. Rationale: an old `serve` pod writes the old ID until it stops (`internal/service/storage/storage.go:142`). The first run moves the rows that exist before the rollout, so few re-requests get `object-wrong-storage`. The second run moves the rows that old pods wrote during the rollout. Rejected: one run before the rollout. The rows of old pods keep the old ID, and the GC skips them. Rejected: one run after the rollout. Then each open allocation from before the upgrade gets `object-wrong-storage` on a re-request until the run.*
 
 ### BR-SB-51: Rows that the operator does not rewrite
 
@@ -353,6 +406,7 @@ If the operator does not run the SQL:
 
 - Reads continue. Controlled `get_urls` carry the new ID (BR-SB-40).
 - The GC skips rows with the old ID. Their bytes stay in the bucket.
+- A re-request of an allocation with the old ID gets 400 `object-wrong-storage` (BR-SB-24).
 - The gauge `opentams_gc_backlog{state="unknown_storage"}` counts such rows only after they are released (`ref_count = 0`) or expired (`internal/metastore/gc.go:160-164, 257-259`). Live objects with the old ID are not counted.
 
 ### BR-SB-52: Later identity changes
@@ -363,6 +417,8 @@ A later change of `OBJECT_STORE_ENDPOINT`, `OBJECT_STORE_BUCKET`, or `OPENTAMS_O
 |---|---|
 | Stayed in place (for example a new host name for the same store), or the operator copied them | Run the SQL of BR-SB-50 with the old and the new ID |
 | Did not move (a new, empty bucket) | Do not run the SQL. The old rows belong to a store that the server no longer uses. |
+
+CAUTION: Do not move to a new, empty bucket while old media must stay readable. The read path uses only the default backend (BR-SB-40). After the move, old controlled segments get URLs in the new bucket, and the store returns an error (403 or 404) for them. They stay unreadable until the operator copies their bytes to the new bucket. After the copy, row 1 applies. No data is lost: the bytes stay in the old bucket, and the GC skips the old ID. Open allocations with the old ID get 400 `object-wrong-storage` on a re-request (BR-SB-24).
 
 `serve` and `gc` must get the same three values. The Helm chart gives the same environment to both (`deployments/helm/opentams/templates/_helpers.tpl:145`).
 
@@ -378,8 +434,13 @@ The release notes list these changes:
 | An empty `accept_storage_ids` gives 400 | Clients that send it |
 | The `id` of `/service/storage-backends` changes one time | Clients that store it |
 | `storage_id` on `POST /flows/{flowId}/storage` selects a backend. An unknown value gives 400. | Clients that send a wrong value |
+| A re-request of an allocation that has a different `storage_id` gives 400 `object-wrong-storage` (BR-SB-24) | Clients that re-request during the upgrade (BR-SB-50) or after an identity change (BR-SB-52) |
 | `OPENTAMS_OBJECT_STORE_ID` must match `uuid.json`, and it has no default | Deployments that set a value that is not a UUID |
 | `OBJECT_STORE_ENDPOINT` must have no path, query, fragment, or user information | Deployments that set such a value |
+
+An `OPENTAMS_OBJECT_STORE_ID` or an `OBJECT_STORE_ENDPOINT` that is not valid stops `serve`, `gc`, and each `migrate` subcommand (NFR-SB-R1). With Helm and `migration.enabled: true` (the default), `helm upgrade` stops at the migrate hook, before a pod changes.
+
+The release notes also give the note on re-requests during the upgrade (BR-SB-50) and the WARN for the SDK endpoint settings (BR-SB-09).
 
 *Decision: accept these breaks. Rationale: the Clients that these changes affect are in our control. The policy for versions before 1.0.0 (`CONTRIBUTING.md:250`) permits a break with a release note. The policy is the condition, not the reason. Rejected: keep the `s3://` entry. It is not an HTTP URL, and TAMS defines `url` as a URL for a GET request.*
 
@@ -416,6 +477,8 @@ A new command `tamsctl service storage-backends` calls `GET /service/storage-bac
 
 `tools/opentamsplay` and `tools/opentamsassemble` remove the `s3://` case from `pickGetURL`. Each one selects the first entry with `presigned: true`. If no entry has `presigned: true`, each one selects the first entry with an `http` or `https` URL.
 
+In `tools/opentamsassemble`, both steps skip each entry that `isFetchableURL` rejects (`tools/opentamsassemble/main.go:231-239`), as `pickGetURL` does today (line 220). Thus a presigned entry that is not fetchable does not stop the selection. The selection continues with the next entry.
+
 ## Errors
 
 ### BR-SB-70: `unknown-storage-id`
@@ -439,3 +502,16 @@ The handler logs it at WARN (existing rule for a 400 `AppError`, `internal/httpx
 | BR-SB-03 fails | `OBJECT_STORE_ENDPOINT: must be an absolute http or https URL with a host and an optional port, and no path, query, fragment, or user information` |
 
 The endpoint error does not contain the value. A value with user information can hold a secret.
+
+### BR-SB-72: `object-wrong-storage`
+
+| Property | Value |
+|---|---|
+| Code | `apperror.ErrObjectWrongStorage` = `object-wrong-storage` |
+| Metastore error | `metastore.ErrObjectWrongStorage` |
+| Type | `https://github.com/amagioss/opentams/problems/object-wrong-storage` |
+| Status | 400 |
+| Title | `Object Allocated to Another Storage Backend` |
+| Detail | `object_id "<id>" is allocated to a different storage backend; use a new object_id` |
+
+The detail names the object ID only, as BR-GC-72 does for `object-wrong-flow`. The handler logs it at WARN (existing rule for a 400 `AppError`, `internal/httpx/handlers/storage.go:49-52`).
