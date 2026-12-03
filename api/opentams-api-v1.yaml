@@ -1864,7 +1864,8 @@ paths:
 
         If a presigned upload URL expires before upload completes, call this endpoint again.
         In `object_ids` mode, the same object_id may be re-requested provided it has not yet
-        been registered as a segment.
+        been registered as a segment. The re-request must select the same storage backend as
+        the first request; otherwise it returns 400 `object-wrong-storage`.
 
         Each `put_url` includes a `content-type` field set to the flow's `codec` value, or
         `application/octet-stream` when the flow has no `codec`. It is the recommended
@@ -1901,10 +1902,12 @@ paths:
               example:
                 media_objects:
                   - object_id: "obj-live-segment-001"
+                    presigned: true
                     put_url:
                       url: "https://bucket.s3.amazonaws.com/obj-live-segment-001?X-Amz-Signature=..."
                       content-type: "video/mp2t"
                   - object_id: "obj-live-segment-002"
+                    presigned: true
                     put_url:
                       url: "https://bucket.s3.amazonaws.com/obj-live-segment-002?X-Amz-Signature=..."
                       content-type: "video/mp2t"
@@ -2287,7 +2290,8 @@ components:
       in: query
       description: |
         Include full storage metadata in `get_urls`.
-        When false, only `url`, `presigned`, and `label` are included.
+        When false, a controlled entry has only `url`, `presigned`, and `label`.
+        A BYOS entry has `url`, `label`, and `controlled: false` in both modes.
       schema:
         type: boolean
         default: false
@@ -2306,7 +2310,7 @@ components:
       in: query
       description: |
         Comma-separated list of storage backend IDs to filter `get_urls` by.
-        Omit or supply empty for no filtering.
+        Omit for no filtering. An empty value returns 400.
       schema:
         $ref: schemas/uuid-list.json
 
