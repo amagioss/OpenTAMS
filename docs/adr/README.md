@@ -54,6 +54,7 @@ stays useful long after the feature ships.
 | [0039](0039-timerange-stored-as-client-string-with-half-open-bounds.md) | Store the client's timerange string, and derive half-open nanosecond bounds for comparison only | accepted |
 | [0040](0040-segment-timerange-invariants.md) | Require a bounded, non-empty, start-inclusive segment timerange, and keep the database constraints as backstops | accepted |
 | [0041](0041-track-storage-allocations-in-a-table.md) | Track storage allocations in a table | accepted |
+| [0042](0042-non-presigned-storage-urls-and-storage-backend-identity.md) | Give each storage backend one derived ID, and offer unsigned object URLs | accepted |
 
 <!-- Add a row per ADR, in number order. Keep the status column in sync with the file's front matter. -->
 
