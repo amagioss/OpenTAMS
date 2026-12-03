@@ -465,6 +465,25 @@ func TestPresignPutURL_PassesContentTypeToSigner(t *testing.T) {
 	}
 }
 
+// TC-SB-034: the real presigner signs only the host header
+func TestPresignPutURL_RealSigner_SignsOnlyHostHeader(t *testing.T) {
+	st, err := newConfiguredStore(t, "media-prod", "http://minio:9000")
+	if err != nil {
+		t.Fatalf("NewS3Store: %v", err)
+	}
+	signed, err := st.PresignPutURL(context.Background(), fixtureObjectID, "video/mp4")
+	if err != nil {
+		t.Fatalf("PresignPutURL: %v", err)
+	}
+	u, err := url.Parse(signed)
+	if err != nil {
+		t.Fatalf("parse %q: %v", signed, err)
+	}
+	if got := u.Query().Get("X-Amz-SignedHeaders"); got != "host" {
+		t.Errorf("X-Amz-SignedHeaders = %q, want %q", got, "host")
+	}
+}
+
 // TC-SB-035: a nil presign client
 func TestPresignURLs_NilPresignClient_ReturnInvalidInput(t *testing.T) {
 	st := objectstore.NewForTest(newFakeS3(), nil, "media-prod", "http://minio:9000/media-prod", time.Minute)

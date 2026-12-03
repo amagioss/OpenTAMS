@@ -221,8 +221,9 @@ func (s *S3Store) PresignGetURL(ctx context.Context, objectID string) (string, e
 	return req.URL, nil
 }
 
-// PresignPutURL returns a presigned PUT URL that signs contentType. No
-// backend network call.
+// PresignPutURL returns a presigned PUT URL. contentType is passed to the
+// signer as the Content-Type of the request; it is not part of the
+// signature (X-Amz-SignedHeaders=host). No backend network call.
 func (s *S3Store) PresignPutURL(ctx context.Context, objectID, contentType string) (string, error) {
 	if s.presign == nil {
 		return "", fmt.Errorf("%w: presign client not configured", ErrInvalidInput)
