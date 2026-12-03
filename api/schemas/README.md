@@ -23,7 +23,7 @@ diff -r /tmp/tams/api/schemas api/schemas
 
 ## These files are modified
 
-**Do not treat them as an upstream mirror.** 17 of the 41 vendored files differ from
+**Do not treat them as an upstream mirror.** 19 of the 41 vendored files differ from
 the upstream `8.0` tag, and one file does not exist upstream at all. The modifications
 fall into six classes.
 
@@ -64,14 +64,19 @@ schema. `oapi-codegen` needs it to emit a usable union type. Upstream relies on
 `segments_updated`, and similar) `readOnly: true`, so generated request types omit
 them. Upstream conveys the same constraint in prose.
 
-### 5. Backports from TAMS 8.1
+### 5. Backports from newer TAMS versions
 
 `service.json` carries `min_object_timeout` and `min_presigned_url_timeout`, which were
 introduced in TAMS `8.1`. `timerange.json` carries the `8.1` description of the
 "eternity" (`_`) and "never" (`()`) forms plus `minLength: 1`.
 
-OpenTAMS serves `min_object_timeout`. It does **not** currently set
-`min_presigned_url_timeout`, although it does issue presigned URLs — see
+`flow-storage-post.json` carries the request property `presigned`, and
+`flow-storage.json` carries `presigned` on each `media_objects` item. Both come from
+bbc/tams PR #222 (commit `4dee8f8`). `storage-backend.json` carries `tags`, from
+bbc/tams commit `c56e3dd` (upstream ADR-0055). See
+[ADR-0042](../../docs/adr/0042-non-presigned-storage-urls-and-storage-backend-identity.md).
+
+OpenTAMS serves `min_object_timeout` and `min_presigned_url_timeout` — see
 [`docs/conformance.md`](../../docs/conformance.md).
 
 ### 6. Documented OpenTAMS behavioural divergences

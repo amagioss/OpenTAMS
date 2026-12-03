@@ -75,14 +75,14 @@ internal/httpx/…                                     (hand-written; must compi
 `make api-check` verifies that the committed bundle and generated code match the
 source spec.
 
-**It currently fails, and the failure is known.** The source spec is ahead of the
-committed bundle in two places. Running `make api-bundle` on its own leaves
-`gen/` stale; running `make api-bundle && make api-gen` without also updating
-`internal/httpx/conversion/segment.go` **breaks a build that is otherwise
-green**. Read [`api/schemas/README.md`](api/schemas/README.md) and
-[ADR-0023](docs/adr/0023-rfc9457-problem-details-for-per-segment-failures.md)
-before touching any of it. `api-check` is deliberately not wired into `make ci`
-for this reason.
+`make api-check` passes. The source spec, the committed bundle, and `gen/api/`
+agree. When you change the source spec, run `make api-bundle && make api-gen`
+together. If you run `make api-bundle` alone, `gen/` becomes stale. Make sure
+that `internal/httpx/` still compiles against the regenerated types. Read
+[`api/schemas/README.md`](api/schemas/README.md) before you change a schema
+file. The [Contract workflow](.github/workflows/contract.yml) runs
+`make api-check` on each pull request. `api-check` is not part of `make ci`,
+because it needs Node and `@redocly/cli`.
 
 If your change is unrelated to the API contract, leave the bundle and `gen/`
 alone.

@@ -137,7 +137,7 @@ HAVING o.ref_count <> count(s.id);
 
 **Recovery verification.** `schema_migrations` shows `version = 6` and `dirty = false`. The query of step 2 returns `deleting` and `allocations`.
 
-## R8. Change the storage identity
+## R8. Change the storage backend identity
 
 **Symptoms.** Planned maintenance. A change of `OBJECT_STORE_ENDPOINT`, `OBJECT_STORE_BUCKET`, or `OPENTAMS_OBJECT_STORE_ID` gives a new storage ID ([ADR-0042](../adr/0042-non-presigned-storage-urls-and-storage-backend-identity.md)). This procedure also applies to the upgrade from a version that had the ID `default`. R5 sends you here when the stored IDs differ from the effective ID.
 

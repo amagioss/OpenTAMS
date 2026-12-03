@@ -7,7 +7,8 @@ handlers (M12) and the metastore/objectstore backends. Responsible for:
 - Fetching the flow (for codec and read_only state)
 - Enforcing read_only access control
 - Allocating object IDs (limit mode: server-assigned UUIDs; object_ids mode: client-provided)
-- Generating presigned upload URLs via the objectstore
+- Selecting the storage backend from the registry (`storage_id`)
+- Generating upload URLs through the backend: presigned, or unsigned when `presigned` is false
 - Recording each issued object ID as an allocation (`allocations` table, [ADR-0041](../../../adr/0041-track-storage-allocations-in-a-table.md))
 
 The allocation flow is specified in the GC design, [logic model section 4](../../internal-gc/functional-design/business-logic-model.md#4-allocation-at-post-flowsflowidstorage), and rules BR-GC-01 to BR-GC-08 of the [GC business rules](../../internal-gc/functional-design/business-rules.md). This document summarises it.
@@ -18,7 +19,7 @@ The allocation flow is specified in the GC design, [logic model section 4](../..
 |---|---|---|
 | `internal/metastore` | local `storage.FlowReader` (`GetFlow`) | Fetch flow for codec + read_only check |
 | `internal/metastore` | local `storage.FlowReader` (`AllocateObjects`) | Record the allocations in one transaction |
-| `internal/objectstore` | local `storage.ObjectStore` (`GenerateUploadURL`) | Generate presigned PUT URLs |
+| `internal/storagebackend` | `*storagebackend.Registry` (`Default`, `Lookup`); `Backend.URLs` (`PresignPutURL`, `ObjectURL`) | Select the backend and generate PUT URLs |
 | `internal/service` | `*service.AppServiceMetrics` | Shared Prometheus metrics |
 
 No `*zap.Logger` dependency: all errors in the allocation path are propagated immediately; there is no WARN-logging path (unlike DeleteFlow / DeleteSegments).
@@ -31,6 +32,8 @@ No `*zap.Logger` dependency: all errors in the allocation path are propagated im
 type AllocateRequest struct {
     Limit     *int
     ObjectIDs []string
+    StorageID string // "" selects the default backend
+    Presigned bool   // the handler sets true when the request has no presigned
 }
 
 // MediaObject is one element of the allocation response.
@@ -38,13 +41,20 @@ type MediaObject struct {
     ObjectID    string
     PutURL      string
     ContentType string
+    Presigned   bool
+}
+
+// AllocateResult carries the ID of the selected backend.
+type AllocateResult struct {
+    StorageID string
+    Objects   []MediaObject
 }
 ```
 
 ## Interface: StorageService
 
 ```go
-AllocateStorage(ctx context.Context, flowID uuid.UUID, req AllocateRequest) ([]MediaObject, error)
+AllocateStorage(ctx context.Context, flowID uuid.UUID, req AllocateRequest) (AllocateResult, error)
 ```
 
 `StorageService` is exported as an interface. The concrete `storageService` struct is unexported.
@@ -52,10 +62,10 @@ AllocateStorage(ctx context.Context, flowID uuid.UUID, req AllocateRequest) ([]M
 Constructor:
 
 ```go
-New(store FlowReader, obj ObjectStore, m *service.AppServiceMetrics, storageID string, allocTTL time.Duration) StorageService
+New(store FlowReader, backends *storagebackend.Registry, m *service.AppServiceMetrics, allocTTL time.Duration) StorageService
 ```
 
-`serve` passes `cfg.ObjectStoreID` (`OPENTAMS_OBJECT_STORE_ID`) as `storageID`, and `cfg.ObjectStorePresignExpiry` (`OBJECT_STORE_PRESIGN_EXPIRY`) as `allocTTL`.
+`serve` passes the storage backend registry (`storagebackend.FromConfig`) as `backends`, and `cfg.ObjectStorePresignExpiry` (`OBJECT_STORE_PRESIGN_EXPIRY`) as `allocTTL`. The ID of each backend is its effective ID ([BR-SB-01](../../storage-backend-id-and-non-presigned-urls/functional-design/business-rules.md#br-sb-01-the-effective-id)).
 
 ## Local store interface
 
@@ -80,24 +90,29 @@ type FlowReader interface {
 - After GetFlow, check `flow.ReadOnly`. If true: return `apperror.New(apperror.ErrReadOnly, "flow is read-only")`.
 - The service enforces this inline, before any URL or allocation is made.
 
+**BR-SVC-STG-02a — Backend selection (BR-SB-20)**
+- After the size check, select the backend. `req.StorageID == ""` selects `backends.Default()`. Else `backends.Lookup(req.StorageID)`.
+- An unknown ID returns `apperror.ErrUnknownStorageID` (`unknown-storage-id`, 400).
+
 **BR-SVC-STG-03 — Content-type derivation (REQ-BEH-25b)**
 - `contentType = *flow.Codec` if `flow.Codec != nil`, else `"application/octet-stream"`.
-- Used as the Content-Type binding in `GenerateUploadURL` and returned in `MediaObject.ContentType`.
+- Passed to `PresignPutURL` and returned in `MediaObject.ContentType`. The presigned URL signs only the host, so the store does not enforce this value. It is the recommended Content-Type of the upload.
 
-**BR-SVC-STG-04 — ID list and URL generation**
+**BR-SVC-STG-04 — ID list and URL generation (BR-SB-21, BR-SB-23)**
 - limit mode: generate `*req.Limit` new UUIDv4 values (`uuid.New().String()`).
 - object_ids mode: use `req.ObjectIDs`.
-- For each ID, in request sequence, call `obj.GenerateUploadURL(ctx, objectID, contentType)`.
+- For each ID, in request sequence: if `req.Presigned`, call `backend.URLs.PresignPutURL(ctx, objectID, contentType)`. Else call `backend.URLs.ObjectURL(objectID)`, which makes no signature and no network call.
 - On URL generation error: propagate immediately. No allocation is written (BR-GC-05).
 
 **BR-SVC-STG-05 — Record the allocations (BR-GC-01 to BR-GC-04)**
-- Call `store.AllocateObjects(ctx, metastore.AllocateParams{FlowID, StorageID: storageID, TTL: allocTTL, IDs, Requested: <object_ids mode>})`.
+- Call `store.AllocateObjects(ctx, metastore.AllocateParams{FlowID, StorageID: backend.ID, TTL: allocTTL, IDs, Requested: <object_ids mode>})`.
 - The store writes one `allocations` row for each ID, with `expires_at = now() + allocTTL`, in one transaction. It locks the IDs in ascending byte order (BR-GC-06).
 - object_ids mode, for each ID (BR-GC-03):
   - An `objects` row with `deleting = false`: `metastore.ErrObjectExists`.
   - An `objects` row or an `allocations` row with `deleting = true`: `metastore.ErrObjectDeleting`.
   - An `allocations` row for a different flow: `metastore.ErrObjectWrongFlow`.
-  - An `allocations` row for the same flow: the store sets a new `expires_at`. The request gets a new URL.
+  - An `allocations` row for the same flow and a different `storage_id`: `metastore.ErrObjectWrongStorage` ([BR-SB-24](../../storage-backend-id-and-non-presigned-urls/functional-design/business-rules.md#br-sb-24-re-requests)).
+  - An `allocations` row for the same flow and the same `storage_id`: the store sets a new `expires_at`. The request gets a new URL.
 - Each store error is a `*metastore.ObjectError{ID, Err}`. `errors.Is` works through `Unwrap`.
 
 **BR-SVC-STG-06 — Error mapping, all or nothing (BR-GC-04)**
@@ -107,9 +122,10 @@ type FlowReader interface {
 | `metastore.ErrObjectExists` | `ErrObjectExists` (`object-exists`) | 400 |
 | `metastore.ErrObjectDeleting` | `ErrObjectDeleting` (`object-deleting`) | 400 |
 | `metastore.ErrObjectWrongFlow` | `ErrObjectWrongFlow` (`object-wrong-flow`) | 400 |
+| `metastore.ErrObjectWrongStorage` | `ErrObjectWrongStorage` (`object-wrong-storage`) | 400 |
 | other | unchanged | 500 |
 
-- The service gets the ID with `errors.As(err, &oe)` and puts it in the detail text (BR-GC-70 to BR-GC-73).
+- The service gets the ID with `errors.As(err, &oe)` and puts it in the detail text (BR-GC-70 to BR-GC-73, BR-SB-72).
 - On the first error, the store rolls back. The request allocates no ID. The client must fix the invalid ID and retry.
 
 ## Decisions
@@ -124,7 +140,7 @@ type FlowReader interface {
 An object ID with an `objects` row is "in use" for all flows, and gets `object-exists`. A flow-scoped check would be insufficient for shared objects (REQ-BEH-21). An allocation is flow-scoped: a different flow gets `object-wrong-flow`.
 
 **D-SVC-STG-04 — Nil codec defaults to "application/octet-stream"**
-REQ-BEH-25b binds the upload URL to the flow's codec. If codec is absent (format allows it), `"application/octet-stream"` is the fallback. Object stores accept this for binary blobs.
+REQ-BEH-25b returns the flow's codec as the recommended Content-Type. If codec is absent (format allows it), `"application/octet-stream"` is the fallback. Object stores accept this for binary blobs.
 
 **D-SVC-STG-05 — No partial success**
 One rejected ID fails the request. Rationale: partial allocation creates inconsistent state (some IDs allocated, some not) that the caller cannot easily recover from. All-or-nothing is simpler and more predictable.
@@ -149,7 +165,7 @@ Same pattern as M8 (flow) and M9 (segment). `New()` accepts `*service.AppService
 
 ## Test strategy
 
-- Unit tests with hand-rolled mocks of `storage.FlowReader` and `storage.ObjectStore`.
+- Unit tests with hand-rolled mocks of `storage.FlowReader` and of `storagebackend.URLs`, in a test registry.
 - No real DB or container required.
 - 100% statement coverage (REQ-TEST-02).
 - Cases:

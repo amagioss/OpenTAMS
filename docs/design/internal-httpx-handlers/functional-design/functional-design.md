@@ -133,22 +133,20 @@ batch in front of the service.
 
 ### BR-HTTP-05 — GET `get_urls` projection
 
-The service stores only what a client supplied; the reader-facing `get_urls` array
-is built here, per segment, from the segment's own shape:
+The service stores only what a client supplied. The handler builds the reader-facing
+`get_urls` array for each segment, from the shape of the segment:
 
-- **Controlled** (`len(seg.GetURLs) == 0`) — the handler asks the object store for a
-  download URL set and emits a storage-URI entry and an HTTPS entry.
-- **BYOS** (`len(seg.GetURLs) > 0`) — the stored entries are emitted as they were
-  supplied.
+- **Controlled** (`len(seg.GetURLs) == 0`) — the handler uses the default backend of
+  the storage backend registry. It emits a presigned entry (`PresignGetURL`) and an
+  unsigned entry (`ObjectURL`), presigned first.
+- **BYOS** (`len(seg.GetURLs) > 0`) — the handler emits the stored entries, each with
+  `controlled: false`.
 
-Each controlled entry is labelled `<provider>.<region>:<store_product>:opentams`
-from the deployment's single `objectstore.BackendInfo`, so a client can tell which
-backend served a URL without a second lookup. Phase 1 ships exactly one backend;
-the label format is already multi-backend-shaped.
-
-`?presigned` filters the result on both paths: `true` keeps only the signed HTTPS
-entry, `false` keeps only the unsigned one and short-circuits signing so no
-needless request is made to the object store.
+`presigned`, `accept_get_urls`, `accept_storage_ids`, and `verbose_storage` filter and
+shape the entries. The handler signs a URL only if the response keeps it. A signature
+error removes only the presigned entry of that segment, and the request writes at most
+one WARN line. The rules are BR-SB-40 to BR-SB-48 in
+[storage backend ID and non-presigned URLs](../../storage-backend-id-and-non-presigned-urls/functional-design/business-rules.md#get_urls-projection-get-flowsflowidsegments).
 
 This inversion — storage-agnostic service, URL-owning handler — is deliberate. It
 keeps presigning, backend identity, and query-parameter policy in one layer and out

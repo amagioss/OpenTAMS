@@ -211,7 +211,7 @@ The tag shows only `OBJECT_STORE_ENDPOINT`. The server can use an AWS SDK endpoi
 ### 2.2 Write: presigned
 
 1. Send `PUT` to `put_url.url` with the object bytes as the body.
-2. Set the `Content-Type` header to `put_url.content-type` exactly. A different value gives 403 from the store.
+2. Set the `Content-Type` header to `put_url.content-type`. The presigned URL signs only the host (`X-Amz-SignedHeaders=host`), so the store does not reject a different value. The value is the recommended Content-Type, and the store keeps it as the content type of the object.
 3. Finish the `PUT` before the URL expires (`min_presigned_url_timeout` of `GET /service`).
 
 A presigned URL writes one key only. It does not support multipart upload.
@@ -271,7 +271,6 @@ What an unsigned URL gives up, compared with a presigned URL:
 | Presigned | Unsigned |
 |---|---|
 | Writes one key only | Writes each key that the IAM policy of the Client permits |
-| `Content-Type` is a signed header (a different value gives 403) | Any `Content-Type` |
 | Expires (`OBJECT_STORE_PRESIGN_EXPIRY`) | No expiry. It is valid while the credentials of the Client are valid. |
 
 The allocation lifetime and GC sweep 2 still apply.
@@ -287,7 +286,6 @@ The Client sends `PUT` and `GET` requests to the store, not to OpenTAMS. OpenTAM
 | Unsigned | The bucket uses SSE-KMS, and the role has no permission for the key. | Ask the operator for the KMS permissions of section 2.7. |
 | Unsigned, read | The object does not exist, and the role has no `s3:ListBucket`. | Make sure that the segment and the `object_id` are correct. With `s3:ListBucket`, the store gives 404. |
 | Presigned | The URL expired. | For a read, get the segment again. For a write, request the same `object_id` again (section 2.4). |
-| Presigned, write | The `Content-Type` header is not `put_url.content-type`. | Send `put_url.content-type` exactly. |
 | Presigned | The server credentials expired or changed before the URL expired. | Get a new URL. If the error continues, tell the operator. |
 
 ### 2.7 Store permissions for non-presigned Clients

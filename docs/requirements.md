@@ -90,7 +90,7 @@ All features are categorized against the TAMS v8.0 spec.
 - `HEAD` supported on GET
 
 **Storage:**
-- `POST /flows/{flowId}/storage` — both `limit` and `object_ids` modes, optional `storage_id`
+- `POST /flows/{flowId}/storage` — both `limit` and `object_ids` modes, optional `storage_id` (selects the storage backend), optional `presigned` (selects signed or unsigned `put_url`s)
 
 **Health (OpenTAMS extension):**
 - `GET /healthz` — liveness probe (process alive, no dependency check)
@@ -265,13 +265,13 @@ Phase 1 does not expose `/objects` endpoints but tracks object metadata internal
 
 ### 4.8 Storage Allocation
 
-[REQ-BEH-24] `POST /flows/{flowId}/storage` allocates media object identifiers and returns time-limited upload URLs. Supports `limit` (server allocates N objects) and `object_ids` (client specifies IDs) modes, mutually exclusive. Optional `storage_id` parameter accepted (single backend in Phase 1).
+[REQ-BEH-24] `POST /flows/{flowId}/storage` allocates media object identifiers and returns upload URLs (presigned and time-limited by default). Supports `limit` (server allocates N objects) and `object_ids` (client specifies IDs) modes, mutually exclusive. Optional `storage_id` parameter selects the storage backend. An absent `storage_id` selects the default backend. A `storage_id` that `GET /service/storage-backends` does not list returns 400 `unknown-storage-id` (single backend in Phase 1). Optional `presigned` parameter selects signed (`true`, the default) or unsigned (`false`) `put_url`s.
 
-[REQ-BEH-25] The server generates time-limited URLs for media upload and download. The URL generation mechanism is provided by the object store interface. Each backend implementation uses its native signing mechanism. Upload URLs are signed with the flow's `codec` value as the Content-Type, binding the URL to that media type.
+[REQ-BEH-25] The server generates time-limited presigned URLs for media upload and download, and unsigned object URLs that carry no signature and do not expire. The URL generation mechanism is provided by the object store interface. Each backend implementation uses its native signing mechanism. A presigned upload URL signs only the host (`X-Amz-SignedHeaders=host`). The Content-Type is not part of the signature.
 
-[REQ-BEH-25a] If a presigned upload URL expires before the client completes the upload, the client MUST call `POST /flows/{flowId}/storage` again to obtain a fresh URL. In `limit` mode, a new `object_id` is allocated. In `object_ids` mode, the client MAY re-request the same `object_id` provided it has not already been registered as a segment; re-requesting an `object_id` that is already registered as a segment returns 400 `object-exists`. An `object_id` that is allocated to a different flow returns 400 `object-wrong-flow`. An `object_id` that the GC is about to delete returns 400 `object-deleting`. A request for the same `object_id` on the same flow returns a new URL and gives the allocation a new expiry.
+[REQ-BEH-25a] If a presigned upload URL expires before the client completes the upload, the client MUST call `POST /flows/{flowId}/storage` again to obtain a fresh URL. In `limit` mode, a new `object_id` is allocated. In `object_ids` mode, the client MAY re-request the same `object_id` provided it has not already been registered as a segment; re-requesting an `object_id` that is already registered as a segment returns 400 `object-exists`. An `object_id` that is allocated to a different flow returns 400 `object-wrong-flow`. An `object_id` that the GC is about to delete returns 400 `object-deleting`. An `object_id` that is allocated on the same flow to a different storage backend returns 400 `object-wrong-storage`. An absent `storage_id` means the default backend. A request for the same `object_id` on the same flow and the same storage backend returns a new URL and gives the allocation a new expiry.
 
-[REQ-BEH-25b] Each `put_url` object in the storage allocation response includes a `content-type` field set to the flow's `codec` value. The client MUST use this exact Content-Type header when uploading via the presigned URL; uploads with a mismatched Content-Type will be rejected by the object store.
+[REQ-BEH-25b] Each `put_url` object in the storage allocation response includes a `content-type` field set to the flow's `codec` value, or `application/octet-stream` when the flow has no `codec`. This value is the recommended Content-Type of the upload. The object store does not enforce it, because the presigned URL signs only the host.
 
 ### 4.9 Request Handling
 
@@ -361,7 +361,7 @@ The garbage collector (GC) deletes the media bytes that no segment uses, and the
 
 **Object store interface contract:**
 
-[REQ-ARCH-09] The object store interface provides: `GenerateUploadURL(objectID, contentType)` (returns time-limited upload URL signed for the given Content-Type), `GenerateDownloadURL(objectID)` (returns time-limited or direct download URL), `DeleteObjects(objectIDs)` (batch delete by object IDs), `HealthCheck` (tests connectivity).
+[REQ-ARCH-09] The object store interface provides: `PresignPutURL(ctx, objectID, contentType)` (returns time-limited presigned upload URL that signs only the host), `PresignGetURL(ctx, objectID)` (returns time-limited presigned download URL), `ObjectURL(objectID)` (returns the unsigned URL of the object, with no signature and no network call), `DeleteObjects(objectIDs)` (batch delete by object IDs), `HealthCheck` (tests connectivity).
 
 [REQ-ARCH-10] The interface defines a structured error model. Errors are classified as: transient (retry-eligible), permanent (requires intervention), partial (some operations succeeded), authentication (credentials invalid).
 
@@ -457,6 +457,8 @@ All `type` URIs use the base `https://github.com/amagioss/opentams/problems/` pr
 | `https://github.com/amagioss/opentams/problems/object-not-allocated` | 400 | `POST /flows/{flowId}/segments`, per segment in `failed_segments` — a controlled segment uses an `object_id` that has no allocation and no registration, or whose allocation expired and was deleted |
 | `https://github.com/amagioss/opentams/problems/object-wrong-flow` | 400 | `POST /flows/{flowId}/storage` (whole request), or `POST /flows/{flowId}/segments` (per segment in `failed_segments`) — the `object_id` is allocated to a different flow |
 | `https://github.com/amagioss/opentams/problems/object-deleting` | 400 | `POST /flows/{flowId}/storage` (whole request), or `POST /flows/{flowId}/segments` (per segment in `failed_segments`) — the GC claimed the `object_id`. Use a new `object_id`. Replaces the 409 `object-reaping`. |
+| `https://github.com/amagioss/opentams/problems/unknown-storage-id` | 400 | `POST /flows/{flowId}/storage` — `storage_id` is not a storage backend of this service |
+| `https://github.com/amagioss/opentams/problems/object-wrong-storage` | 400 | `POST /flows/{flowId}/storage` (whole request) — the `object_id` is allocated on the same flow to a different storage backend. Use a new `object_id`. |
 | `https://github.com/amagioss/opentams/problems/vfr-frame-rate-conflict` | 400 | `PUT /flows/{flowId}` — `vfr: false` set without `frame_rate`, or `vfr: true` set with `frame_rate` |
 | `https://github.com/amagioss/opentams/problems/batch-too-large` | 400 | `POST /flows/{flowId}/segments` — array exceeds 1000 segments |
 | `https://github.com/amagioss/opentams/problems/unauthorized` | 401 | Any TAMS API endpoint — missing or invalid JWT Bearer token |
@@ -817,11 +819,11 @@ All parameters apply to `opentams serve` unless marked **gc-only** (applies to `
 | `DB_SSLMODE` | enum | `require` (production), `prefer` (development) | no | yes | both | libpq sslmode for the metadata-store connection. Valid values: `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`. Production default is `require` (fail closed on plaintext PostgreSQL) — set to `verify-full` to additionally validate the server certificate against a CA. Development default is `prefer` so a local Postgres without TLS works out of the box. |
 | `DB_POOL_MIN` | integer | `2` | no | yes | both | Minimum metadata store connections in pool. |
 | `DB_POOL_MAX` | integer | `10` | no | yes | both | Maximum metadata store connections in pool. |
-| `OBJECT_STORE_BUCKET` | string | — | **yes** | yes | serve | Object store bucket name. |
-| `OBJECT_STORE_REGION` | string | — | **yes** | yes | serve | Object store region (e.g. `us-east-1`). |
-| `OBJECT_STORE_ENDPOINT` | string | — | no* | yes | serve | Custom object store endpoint URL. **Required for non-AWS S3-compatible providers** (e.g. MinIO, GCS, Cloudflare R2). Omit when using AWS S3 directly. |
-| `OBJECT_STORE_ACCESS_KEY_ID` | string | — | no | yes | serve | Object store access key. If absent, Pod Identity (IRSA/Workload Identity) is used. |
-| `OBJECT_STORE_SECRET_ACCESS_KEY` | string | — | no | yes | serve | Object store secret key. Required if `OBJECT_STORE_ACCESS_KEY_ID` is set. |
+| `OBJECT_STORE_BUCKET` | string | — | **yes** | yes | both | Object store bucket name. An input of the derived storage ID: a change gives a new storage ID ([runbook R8](runbooks/gc.md#r8-change-the-storage-backend-identity)). |
+| `OBJECT_STORE_REGION` | string | — | **yes** | yes | both | Object store region (e.g. `us-east-1`). |
+| `OBJECT_STORE_ENDPOINT` | string | — | no* | yes | both | Custom object store endpoint URL. **Required for non-AWS S3-compatible providers** (e.g. MinIO, GCS, Cloudflare R2). Omit when using AWS S3 directly. Format: an absolute `http` or `https` URL with a host and an optional port, and no path, query, fragment, or user information. The server normalises it to `<scheme>://<host>[:<port>]` in lowercase, without a default port. An input of the derived storage ID: a change gives a new storage ID ([runbook R8](runbooks/gc.md#r8-change-the-storage-backend-identity)). |
+| `OBJECT_STORE_ACCESS_KEY_ID` | string | — | no | yes | both | Object store access key. If absent, Pod Identity (IRSA/Workload Identity) is used. |
+| `OBJECT_STORE_SECRET_ACCESS_KEY` | string | — | no | yes | both | Object store secret key. Required if `OBJECT_STORE_ACCESS_KEY_ID` is set. |
 | `OBJECT_STORE_PRESIGN_EXPIRY` | duration | `1h` | no | yes | both | Expiry duration for presigned upload and download URLs, and the lifetime of an allocation. Must be 300 s or more. |
 | `AUTH_EXTERNAL_ISSUER_URL` | string (URL) | — | **yes** | yes | serve | OIDC issuer URL for external client JWTs. Used to fetch JWKS for token validation. Required in production. Optional when `APP_ENV=development` (auth disabled). |
 | `AUTH_EXTERNAL_AUDIENCE` | string | — | **yes** | yes | serve | Expected audience claim for external client JWTs. Required in production. Optional when `APP_ENV=development`. |
@@ -836,7 +838,7 @@ All parameters apply to `opentams serve` unless marked **gc-only** (applies to `
 | `GC_POLL_INTERVAL` | duration | `15m` | no | yes | gc-only | Idle time of each GC sweep between two cycles. Must be more than 0. |
 | `GC_BATCH_SIZE` | integer | `1000` | no | yes | gc-only | Maximum rows in one GC batch. Valid values: 1 to 1000. |
 | `GC_ALLOCATION_GRACE` | duration | `5m` | no | yes | gc-only | Time after the expiry of an allocation before sweep 2 deletes its bytes. Must be 0 or more. |
-| `OPENTAMS_OBJECT_STORE_ID` | string | `default` | no | yes | both | Storage ID of the controlled object store. `serve` and `gc` must use the same value. |
+| `OPENTAMS_OBJECT_STORE_ID` | string | — (derived) | no | yes | both | Storage ID of the controlled object store. Must be a lowercase UUID of version 1 to 5. If it is not set, the server derives a UUIDv5 from `OBJECT_STORE_ENDPOINT` and `OBJECT_STORE_BUCKET`. `serve` and `gc` must get the same values. A change gives a new storage ID ([runbook R8](runbooks/gc.md#r8-change-the-storage-backend-identity)). |
 
 ---
 

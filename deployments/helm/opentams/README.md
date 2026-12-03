@@ -56,7 +56,7 @@ chart. Override these through `extraEnv` if needed:
 | `IDEMPOTENCY_KEY_TTL` | 1h |
 | `IDEMPOTENCY_STALE_THRESHOLD` | 60s |
 | `IDEMPOTENCY_REAPER_INTERVAL` | 1m |
-| `OPENTAMS_OBJECT_STORE_ID` | default |
+| `OPENTAMS_OBJECT_STORE_ID` | (derived from the endpoint and the bucket) |
 
 ```yaml
 extraEnv:
@@ -66,7 +66,12 @@ extraEnv:
 
 `extraEnv` applies to the API pods and to the GC pods. Thus an
 `OPENTAMS_OBJECT_STORE_ID` override gives the same value to both, as the GC
-requires. The `GC_*` variables are first-class values (see
+requires. The override must be a lowercase UUID of version 1 to 5. Another
+value stops the migrate hook, `serve`, and `gc` at startup. If you do not set
+it, the ID is derived from `objectStore.endpoint` and `objectStore.bucket`. A
+change of the endpoint, the bucket, or the override gives a new storage ID. See
+[runbook R8](../../../docs/runbooks/gc.md#r8-change-the-storage-backend-identity).
+The `GC_*` variables are first-class values (see
 [Garbage collection](#garbage-collection)).
 `SERVER_RATE_LIMIT_RPS` / `SERVER_RATE_LIMIT_BURST` are read by the binary but
 ignored — OpenTAMS has no rate limiter. Put one in front of the service

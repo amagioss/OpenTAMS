@@ -27,6 +27,7 @@ Line numbers refer to `main` at commit `bbcedb5`.
 | `internal/httpx/handlers/segments.go` | The projection of BR-SB-40 to BR-SB-48 (section 7.3). |
 | `internal/httpx/handlers/root.go` | `GetStorageBackends` from the registry (section 7.4). |
 | `internal/httpx/conversion/segment.go` | The mirror struct `getUrlEntry` gets `Tags` (section 8.3). |
+| `internal/httpx/conversion/tags.go` | New. `TagsFromStrings`, which builds the tag values for `handlers.New` (section 7.1). |
 | `cmd/opentams/setup.go` | `openBackends`, with the WARN of BR-SB-09 (section 9.1). |
 | `cmd/opentams/serve.go`, `cmd/opentams/gc.go` | Wiring through the registry (section 9). |
 | `internal/tamsctl/client.go`, `cmd/tamsctl/segment.go`, `cmd/tamsctl/storage.go`, `cmd/tamsctl/service.go` (new), `cmd/tamsctl/root.go` | Section 10 |
@@ -419,14 +420,18 @@ storageBackendList api.StorageBackendsList
 
 Entries share the pointers of a `backendView`. No code changes the values after `New`.
 
-Build each tag value with `FromTags0`. `Backend.Tags` holds plain strings. Do not use `api.NewTagsAdditionalProperties`: it takes JSON that is already encoded (`gen/api/helpers.go:18`), and a plain string is not valid JSON.
+`New` builds the tags of each backend with `conversion.TagsFromStrings(b.Tags)` (`internal/httpx/conversion/tags.go`). The invariant test `Test_SCN_HTTP_41_HandlerDoesNotCallApiUnion` (INV-HTTP-11, `internal/httpx/handlers/depguard_test.go`) forbids union helpers such as `FromTags0` in handler code. Thus the union call is in `internal/httpx/conversion`. `TagsFromStrings` builds each tag value with `FromTags0`. `Backend.Tags` holds plain strings. Do not use `api.NewTagsAdditionalProperties`: it takes JSON that is already encoded (`gen/api/helpers.go:18`), and a plain string is not valid JSON.
 
 ```go
-tags := make(api.Tags, len(b.Tags))
-for k, v := range b.Tags {
-	var p api.Tags_AdditionalProperties
-	_ = p.FromTags0(v) // json.Marshal of a string cannot fail
-	tags[k] = p
+// internal/httpx/conversion/tags.go
+func TagsFromStrings(m map[string]string) api.Tags {
+	tags := make(api.Tags, len(m))
+	for k, v := range m {
+		var p api.Tags_AdditionalProperties
+		checkGeneratedInvariant(p.FromTags0(v))
+		tags[k] = p
+	}
+	return tags
 }
 ```
 

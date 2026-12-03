@@ -40,7 +40,7 @@ type Config struct {
 	PollInterval    time.Duration // GC_POLL_INTERVAL, default 15m
 	BatchSize       int           // GC_BATCH_SIZE, default 1000, range 1..1000
 	AllocationGrace time.Duration // GC_ALLOCATION_GRACE, default 5m
-	StorageID       string        // OPENTAMS_OBJECT_STORE_ID, default "default"
+	StorageID       string        // effective storage ID (ADR-0042); no default
 }
 
 const (
@@ -207,8 +207,8 @@ Invariant of `objects` and `allocations`: `deleting = true` if and only if `clai
 1. `GetFlow`. Missing flow: 404. Read-only flow: 403 `read-only`. (No change.)
 2. `validateAllocateSize`. (No change.)
 3. Make the ID list: mode `limit` generates N UUIDv4 values. Mode `object_ids` uses the supplied list.
-4. For each ID, in request sequence, call `GenerateUploadURL`. On an error, return it (BR-GC-05).
-5. Call `store.AllocateObjects(ctx, metastore.AllocateParams{FlowID, StorageID: s.storageID, TTL: s.allocTTL, IDs, Requested: mode == object_ids})`.
+4. For each ID, in request sequence, call `GenerateUploadURL`. On an error, return it (BR-GC-05). ADR-0042 replaced this call with `PresignPutURL` of the selected backend, or `ObjectURL` for `presigned: false`.
+5. Call `store.AllocateObjects(ctx, metastore.AllocateParams{FlowID, StorageID: s.storageID, TTL: s.allocTTL, IDs, Requested: mode == object_ids})`. Since ADR-0042, `StorageID` is the ID of the backend that `storage_id` selects.
 6. Map the store errors (table in 4.3). Return the objects in request sequence.
 
 The interface `storage.FlowReader` changes: remove `IsObjectRegistered`, add `AllocateObjects`. Remove `metastore.IsObjectRegistered` if no other code calls it.
@@ -711,7 +711,7 @@ The tests of the command set these variables, with values from the test containe
 | `GC_BATCH_SIZE` | `GCBatchSize` | Default 100 → 1000. Validate: 1 to 1000. |
 | `GC_ALLOCATION_GRACE` | `GCAllocationGrace` (new) | Default 5m. Validate: 0 or more. |
 | `OBJECT_STORE_PRESIGN_EXPIRY` | `ObjectStorePresignExpiry` | Validate: 300 s or more (BR-GC-09). |
-| `OPENTAMS_OBJECT_STORE_ID` | `ObjectStoreID` (new) | Move the read from `cmd/opentams/serve.go:168-171` into `config.Load`. Default `default`. |
+| `OPENTAMS_OBJECT_STORE_ID` | `ObjectStoreID` (new) | Move the read from `cmd/opentams/serve.go:168-171` into `config.Load`. Default `default`. ADR-0042 later removed the default: the ID is derived when the variable is not set. |
 
 Each validation error uses the existing style: `fmt.Errorf("GC_BATCH_SIZE: must be between 1 and 1000, got %d", c.GCBatchSize)`.
 

@@ -7,7 +7,7 @@ status: Complete
 # Business Rules — internal/objectstore
 
 ## BR-OBJ-01: Interface isolation
-`ObjectStore` is a Go interface in this package. `S3Store` is the sole Phase 1 implementation. API handlers and business logic depend only on the interface — zero changes required to add a second backend (REQ-ARCH-04, REQ-OSS-08).
+`Store` is a Go interface in this package. `S3Store` is the sole Phase 1 implementation. API handlers and business logic depend only on the interface — zero changes required to add a second backend (REQ-ARCH-04, REQ-OSS-08).
 
 ## BR-OBJ-02: Credential sourcing
 If `config.ObjectStoreAccessKeyID != ""`, use static credentials (`config.ObjectStoreAccessKeyID` + `config.ObjectStoreSecretAccessKey`). Otherwise, use the AWS default credential chain (IRSA on EKS, Workload Identity on GKE, instance profile on EC2). No other credential modes.
@@ -32,7 +32,7 @@ An empty input is `([]DeleteResult{}, nil)` with no backend call.
 The caller is the GC worker. No request path deletes objects (BR-SEG-10).
 
 ## BR-OBJ-05: Context propagation
-All four interface methods accept `context.Context` as their first argument. Methods pass the context directly to every SDK call. Callers control per-call timeouts via the context (REQ-REL-15).
+All interface methods except `ObjectURL` accept `context.Context` as their first argument. `ObjectURL` makes no SDK call. Methods pass the context directly to every SDK call. Callers control per-call timeouts via the context (REQ-REL-15).
 
 ## BR-OBJ-06: HealthCheck implementation
 `HealthCheck(ctx)` calls `HeadBucket` on the configured bucket. Returns `nil` on success, a wrapped error on any failure. Used by `POST /flows/{flowId}/storage` to gate storage allocation (REQ-REL-04).
@@ -43,8 +43,19 @@ When `config.ObjectStoreEndpoint != ""`, the S3 client is configured with `s3.Wi
 ## BR-OBJ-08: Object key mapping
 The object key stored in S3 is the `objectID` string as-is (no prefix, no transformation). The bucket is fixed at construction time from `config.ObjectStoreBucket`.
 
-## BR-OBJ-09: Content-Type locking on upload URLs
-`GenerateUploadURL` accepts a `contentType string` parameter (the flow's `codec` value). The presigned PutObject request is signed with that Content-Type. Uploads using a different Content-Type will be rejected by the object store. The HTTP handler includes this `content-type` in the `put_url` response field (REQ-BEH-25, REQ-BEH-25b).
+## BR-OBJ-09: Content-Type on upload URLs
+`PresignPutURL` accepts a `contentType string` parameter (the flow's `codec` value, or `application/octet-stream`). It passes the value to the signer as the Content-Type of the `PutObject` request. The AWS SDK signs only the host (`X-Amz-SignedHeaders=host`), so the Content-Type is not part of the signature, and the store does not reject an upload with a different Content-Type. The HTTP handler returns the value in `put_url.content-type` as the recommended Content-Type (REQ-BEH-25, REQ-BEH-25b).
+
+## BR-OBJ-12: URL methods
+The URL methods of `Store` are:
+
+- `PresignPutURL(ctx, objectID, contentType)` returns a presigned PUT URL (BR-OBJ-09).
+- `PresignGetURL(ctx, objectID)` returns a presigned GET URL.
+- `ObjectURL(objectID)` returns the unsigned URL of the object: the bucket URL, `/`, and the escaped `objectID`. It makes no signature and no network call, and it cannot fail (BR-SB-30 to BR-SB-32).
+
+`NewS3Store` resolves the bucket URL one time, with the endpoint resolver of the SDK. If the resolution fails, `NewS3Store` returns an error. `EndpointFromSDK()` reports true when `OBJECT_STORE_ENDPOINT` is empty and an AWS SDK setting supplied the endpoint. Then `serve` and `gc` write a WARN at startup (BR-SB-09). The presigned and the unsigned URL of one object are equal without the query string (BR-SB-31).
+
+The BR-SB rules are in [storage backend ID and non-presigned URLs](../../storage-backend-id-and-non-presigned-urls/functional-design/business-rules.md).
 
 ## BR-OBJ-10: Failures are classified into sentinels at the backend boundary
 

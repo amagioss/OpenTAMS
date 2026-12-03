@@ -320,7 +320,7 @@ Exception: TC-SB-080. The port of the MinIO container is random (`internal/objte
 ### TC-SB-081: the GC uses the effective ID
 - Given: the environment of `newGCEnv` (with the override `0b6e6c62-…`). A released object row with `storage_id = '0b6e6c62-8f3a-4c1e-9d2b-6a1f0e3c5d77'`, and a released object row with `storage_id = 'default'`. Both keys exist in the bucket.
 - When: the GC runs in loop mode (`startGC`, and a scrape of `/metrics` as `Test_TC_GC_125_…` does at `cmd/opentams/gc_integration_test.go:311-320`). `gc --once` opens no admin listener (`cmd/opentams/gc.go:154-156`), so its gauge cannot be read.
-- Then: eventually, the first row and its key are deleted. The second row and its key stay. A scrape of `/metrics` contains `opentams_gc_backlog{sweep="released",state="unknown_storage"} 1`.
+- Then: eventually, the first row and its key are deleted. The second row and its key stay. A scrape of `/metrics` contains `opentams_gc_backlog{state="unknown_storage",sweep="released"} 1` (the exposition format sorts the labels by name).
 - Rule: BR-SB-06, BR-SB-51.
 
 ### TC-SB-082: a configuration that is not valid stops the process

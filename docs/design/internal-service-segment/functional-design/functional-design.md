@@ -31,7 +31,7 @@ generated wire type.
 | `Meta metastore.Store` | All segment persistence |
 | `Logger *zap.Logger` | Per-failed-segment WARN logs; defaults to no-op when nil |
 | `Metrics *service.AppServiceMetrics` | Shared Prometheus families; MUST be non-nil |
-| `ControlledStorageID string` | Deployment-wide controlled-storage backend id, forwarded verbatim into every `metastore.InsertBatch` |
+| `ControlledStorageID string` | Deployment-wide controlled-storage backend id, forwarded verbatim into every `metastore.InsertBatch`. `serve` passes `backends.Default().ID`, the effective ID of the default storage backend |
 
 **There is no `ObjectStore` field.** The service never calls the object store on
 any path — see BR-SEG-10.

@@ -690,9 +690,9 @@ Use the HTTP handlers through the router with authentication in development mode
 
 **TC-GC-153: Allocation grace.** `GC_ALLOCATION_GRACE=-1s` gives an error. `0s` gives no error. Rules: section 11 of the logic model.
 
-**TC-GC-154: Defaults.** With no GC variables: `GCPollInterval = 15m`, `GCBatchSize = 1000`, `GCAllocationGrace = 5m`, `ObjectStoreID = "default"`. Rules: section 11.
+**TC-GC-154: Defaults.** With no GC variables: `GCPollInterval = 15m`, `GCBatchSize = 1000`, `GCAllocationGrace = 5m`. `ObjectStoreID` is empty, and the effective ID is derived (ADR-0042, TC-SB-001). Rules: section 11.
 
-**TC-GC-155: The storage ID setting.** `OPENTAMS_OBJECT_STORE_ID=store-b` gives `ObjectStoreID = "store-b"`. Rules: section 11.
+**TC-GC-155: The storage ID setting.** A valid lowercase UUID in `OPENTAMS_OBJECT_STORE_ID` gives that `ObjectStoreID`. A value that is not a UUID, for example `store-b`, gives an error (ADR-0042, TC-SB-005, TC-SB-006). Rules: section 11.
 
 ## 10. Serviceability tests (`internal/gc`, unit)
 

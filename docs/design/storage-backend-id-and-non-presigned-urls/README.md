@@ -1,7 +1,7 @@
 ---
 unit: storage backend ID and non-presigned URLs (crosses config, objectstore, service/storage, httpx/handlers, gc, tamsctl, tools)
 stage: Design index
-status: Draft
+status: Complete
 ---
 
 # Storage backend ID and non-presigned URLs — design index
@@ -13,7 +13,7 @@ This folder is the complete design for two related changes:
 
 A reader with no other project context must be able to write the code and the tests from this folder. The folder links the other documents that the reader needs.
 
-Status: draft. The code does not implement this design yet. All of the change goes into one pull request.
+Status: implemented. `internal/storagebackend`, `internal/config`, `internal/objectstore`, `internal/service/storage`, `internal/httpx/handlers`, `internal/metastore`, `cmd/opentams`, `cmd/tamsctl`, and the tools do the behaviour that this folder gives. [ADR-0042](../../adr/0042-non-presigned-storage-urls-and-storage-backend-identity.md) records the decisions. All of the change is in one pull request.
 
 The text follows ASD-STE100 Simplified Technical English. Code, SQL, identifiers, commands, and quoted text keep their original form.
 
