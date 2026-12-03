@@ -194,7 +194,7 @@ u, err := url.Parse(raw)
 if err != nil: return "", errEndpoint          // never wrap err: its text contains raw
 scheme := lower(u.Scheme)
 if scheme not in {"http", "https"}: return "", errEndpoint
-if u.Opaque != "" or u.User != nil or u.Host == "" or
+if u.Opaque != "" or u.User != nil or u.Hostname() == "" or
    (u.Path != "" and u.Path != "/") or u.RawQuery != "" or u.ForceQuery or
    u.Fragment != "": return "", errEndpoint
 host := lower(u.Hostname())

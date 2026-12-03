@@ -74,8 +74,11 @@ func TestLoad_RejectsEndpointThatIsNotABareHTTPOrigin(t *testing.T) {
 		{"TC-SB-014", "no scheme", "minio:9000"},
 		{"TC-SB-015", "scheme ftp", "ftp://minio:9000"},
 		{"TC-SB-016", "no host", "http://"},
+		{"TC-SB-016", "no host with http port", "http://:9000"},
+		{"TC-SB-016", "no host with https port", "https://:443"},
+		{"TC-SB-016", "empty IPv6 literal", "http://[]:9000"},
 		{"TC-SB-017", "empty query marker", "http://minio:9000?"},
-		{"TC-SB-014", "unparsable", "http://minio:90 00"},
+		{"BR-SB-71", "unparsable", "http://minio:90 00"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.id+" "+tc.name, func(t *testing.T) {

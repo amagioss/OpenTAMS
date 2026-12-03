@@ -21,7 +21,7 @@ func normalizeEndpoint(raw string) (string, error) {
 	if scheme != "http" && scheme != "https" {
 		return "", errEndpoint
 	}
-	if u.Opaque != "" || u.User != nil || u.Host == "" ||
+	if u.Opaque != "" || u.User != nil || u.Hostname() == "" ||
 		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery ||
 		u.Fragment != "" {
 		return "", errEndpoint
