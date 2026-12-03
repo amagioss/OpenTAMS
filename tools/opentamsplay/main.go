@@ -220,22 +220,22 @@ func segmentDuration(s api.FlowSegment) time.Duration {
 	return time.Duration(endNs - startNs)
 }
 
-// pickGetURL chooses the HTTP(S) presigned URL out of a segment's
-// get_urls list. OpenTAMS returns both the canonical `s3://` URI and a
-// presigned HTTPS URL (one entry each) when ?presigned is not set; HLS
-// players can only fetch over HTTP(S), so we skip the s3:// entry.
+// pickGetURL selects the first get_urls entry with presigned set to true,
+// else the first entry with an http or https URL. HLS players can only
+// fetch over HTTP(S).
 func pickGetURL(s api.FlowSegment) string {
 	if s.GetUrls == nil {
 		return ""
 	}
 	for _, g := range *s.GetUrls {
-		if g.Url == "" {
-			continue
+		if g.Presigned != nil && *g.Presigned && g.Url != "" {
+			return g.Url
 		}
-		if strings.HasPrefix(g.Url, "s3://") {
-			continue
+	}
+	for _, g := range *s.GetUrls {
+		if u, err := url.Parse(g.Url); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+			return g.Url
 		}
-		return g.Url
 	}
 	return ""
 }
