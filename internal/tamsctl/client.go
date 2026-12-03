@@ -119,9 +119,9 @@ type SegmentGetParams struct {
 	ObjectID               string
 	ReverseOrder           bool
 	VerboseStorage         bool
-	AcceptGetURLs          string
-	AcceptStorageIDs       string
-	Presigned              bool
+	AcceptGetURLs          *string
+	AcceptStorageIDs       *string
+	Presigned              *bool
 	IncludeObjectTimerange bool
 	Limit                  int
 	PageToken              string
@@ -257,25 +257,40 @@ func (c *Client) ListSegments(ctx context.Context, flowID string, p SegmentGetPa
 	setIf(q, "object_id", p.ObjectID)
 	setBool(q, "reverse_order", p.ReverseOrder)
 	setBool(q, "verbose_storage", p.VerboseStorage)
-	setIf(q, "accept_get_urls", p.AcceptGetURLs)
-	setIf(q, "accept_storage_ids", p.AcceptStorageIDs)
-	setBool(q, "presigned", p.Presigned)
+	setStrPtr(q, "accept_get_urls", p.AcceptGetURLs)
+	setStrPtr(q, "accept_storage_ids", p.AcceptStorageIDs)
+	setBoolPtr(q, "presigned", p.Presigned)
 	setBool(q, "include_object_timerange", p.IncludeObjectTimerange)
 	setInt(q, "limit", p.Limit)
 	setIf(q, "page", p.PageToken)
 	return c.doList(ctx, c.segmentsPath(flowID), q)
 }
 
+// AllocateOptions holds the optional fields of POST /flows/{id}/storage.
+type AllocateOptions struct {
+	StorageID string
+	Presigned *bool
+}
+
 // AllocateStorage POSTs /flows/{id}/storage with exactly one of limit or
 // objectIDs populated (the command layer enforces the exclusivity).
-func (c *Client) AllocateStorage(ctx context.Context, flowID string, limit int, objectIDs []string) (json.RawMessage, error) {
+func (c *Client) AllocateStorage(ctx context.Context, flowID string, limit int, objectIDs []string, opts AllocateOptions) (json.RawMessage, error) {
 	body := map[string]any{}
+	putIfSet(body, "storage_id", opts.StorageID)
+	if opts.Presigned != nil {
+		body["presigned"] = *opts.Presigned
+	}
 	if len(objectIDs) > 0 {
 		body["object_ids"] = objectIDs
 	} else {
 		body["limit"] = limit
 	}
 	return c.doJSON(ctx, http.MethodPost, c.flowPath(flowID)+"/storage", nil, body)
+}
+
+// ListStorageBackends GETs /service/storage-backends.
+func (c *Client) ListStorageBackends(ctx context.Context) (json.RawMessage, error) {
+	return c.doJSON(ctx, http.MethodGet, "/service/storage-backends", nil, nil)
 }
 
 // ListSources GETs one page of /sources with the given filters.
@@ -397,6 +412,18 @@ func setIf(q url.Values, key, val string) {
 func setBool(q url.Values, key string, val bool) {
 	if val {
 		q.Set(key, "true")
+	}
+}
+
+func setStrPtr(q url.Values, key string, val *string) {
+	if val != nil {
+		q.Set(key, *val)
+	}
+}
+
+func setBoolPtr(q url.Values, key string, val *bool) {
+	if val != nil {
+		q.Set(key, strconv.FormatBool(*val))
 	}
 }
 
