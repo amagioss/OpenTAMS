@@ -3351,7 +3351,7 @@ components:
       description: |
         Include full storage metadata in `get_urls`.
         When false, a controlled entry has only `url`, `presigned`, and `label`.
-        A BYOS entry has `url`, `label`, and `controlled: false` in both modes.
+        A BYOS entry has `url`, `label` (if set), and `controlled: false` in both modes.
       schema:
         type: boolean
         default: false
