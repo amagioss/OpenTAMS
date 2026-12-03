@@ -216,8 +216,21 @@ func TestStorageE2E_ReRequestOfAllocationWithOldIDIsRejectedUntilMigrated(t *tes
 	assert.Equal(t, "default", gotID)
 	assert.True(t, wantExpiry.Equal(gotExpiry), "expires_at unchanged")
 
-	x.exec(t, `UPDATE objects SET storage_id = $1 WHERE storage_id = 'default'`, newID)
-	x.exec(t, `UPDATE allocations SET storage_id = $1 WHERE storage_id = 'default'`, newID)
+	ctx := context.Background()
+	tx, err := x.pool.Begin(ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `UPDATE objects SET storage_id = $1 WHERE storage_id = 'default'`, newID)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `UPDATE allocations SET storage_id = $1 WHERE storage_id = 'default'`, newID)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit(ctx))
+
+	var objectsLeft, allocationsLeft int
+	require.NoError(t, x.pool.QueryRow(ctx,
+		`SELECT (SELECT count(*) FROM objects WHERE storage_id = 'default'),
+		        (SELECT count(*) FROM allocations WHERE storage_id = 'default')`).Scan(&objectsLeft, &allocationsLeft))
+	assert.Zero(t, objectsLeft, "objects with the old ID")
+	assert.Zero(t, allocationsLeft, "allocations with the old ID")
 
 	mo, _ := x.allocate(t, flowID, map[string]any{"object_ids": []string{"obj-1"}}, http.StatusCreated)
 	assert.Equal(t, "obj-1", mo.ObjectID)
