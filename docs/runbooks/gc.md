@@ -95,7 +95,7 @@ HAVING o.ref_count <> count(s.id);
 3. If the GC and the API show different IDs, they have different values of `OBJECT_STORE_ENDPOINT`, `OBJECT_STORE_BUCKET`, or `OPENTAMS_OBJECT_STORE_ID`. Give both the same values. Then restart the pods that you changed.
 4. If both show the same ID, and the rows have a different ID, the identity changed after the server wrote the rows. Since the change, the server writes rows with the new ID. Do one of these:
    - To use the new ID, go to [R8](#r8-change-the-storage-backend-identity), step 1 (decide if the bytes moved).
-   - To go back to the old ID, use the rollback of R8: R8 with `<old-id>` and `<new-id>` exchanged, and `OPENTAMS_OBJECT_STORE_ID=<old-id>` on both. The SQL also moves the rows that the server wrote with the new ID. This is possible only if the old ID is a UUID and the bytes stayed in place. If the old ID is not a UUID (for example `default`), use the new ID.
+   - To go back to the old ID, use the rollback of R8: R8 with `<old-id>` and `<new-id>` exchanged, and `OPENTAMS_OBJECT_STORE_ID=<old-id>` on both. The SQL also moves the rows that the server wrote with the new ID. This is possible only if the old ID is a lowercase UUID and the bytes stayed in place. If it is not (for example `default`), use the new ID.
 
 **Recovery verification.** The gauge is 0 after the next cycle.
 
@@ -141,7 +141,7 @@ HAVING o.ref_count <> count(s.id);
 
 ## R8. Change the storage backend identity
 
-**Symptoms.** Planned maintenance. If `OPENTAMS_OBJECT_STORE_ID` is not set, a change of `OBJECT_STORE_ENDPOINT` or `OBJECT_STORE_BUCKET` gives a new storage ID. A change of `OPENTAMS_OBJECT_STORE_ID` also gives a new storage ID ([ADR-0042](../adr/0042-non-presigned-storage-urls-and-storage-backend-identity.md)). This procedure also applies to the upgrade from a version before ADR-0042 if the old ID is not a UUID, for example `default`. R5 sends you here when the stored IDs differ from the effective ID.
+**Symptoms.** Planned maintenance. If `OPENTAMS_OBJECT_STORE_ID` is not set, a change of `OBJECT_STORE_ENDPOINT` or `OBJECT_STORE_BUCKET` gives a new storage ID. A change of `OPENTAMS_OBJECT_STORE_ID` also gives a new storage ID ([ADR-0042](../adr/0042-non-presigned-storage-urls-and-storage-backend-identity.md)). This procedure also applies to the upgrade from a version before ADR-0042 if the old ID is not a lowercase UUID, for example `default`. R5 sends you here when the stored IDs differ from the effective ID.
 
 **Dashboard view.** `max by (sweep) (opentams_gc_backlog{state="unknown_storage"})`.
 
