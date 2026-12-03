@@ -3,7 +3,14 @@
 // Performance scenarios for the httpx/handlers segments slice. Gated
 // behind the `perf` build tag — `go test -tags=perf -run Perf
 // ./internal/httpx/handlers/...`. Each test function declares its own
-// budget in its name and header comment (PERF-01..04).
+// budget in its name and header comment (PERF-01..05).
+//
+// PERF-05 (TC-SB-130, NFR-SB-P5) baseline: measured locally on an
+// Apple M1 Pro, not on the CI runner class. Re-measure on the CI runner
+// class and update the budgets and NFR-SB-P5. Budget = 2 x highest p99.
+//
+//	(a) 1000-segment page, no filter:       highest p99 50.3 ms of 7 runs, budget 100 ms
+//	(b) 1000-segment page, presigned=false: highest p99 6.9 ms of 7 runs, budget 14 ms
 //
 // Harness wiring:
 //
@@ -38,12 +45,15 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/amagioss/opentams/gen/api"
+	"github.com/amagioss/opentams/internal/config"
 	"github.com/amagioss/opentams/internal/dbtest"
 	"github.com/amagioss/opentams/internal/httpx/handlers"
 	"github.com/amagioss/opentams/internal/metastore"
+	"github.com/amagioss/opentams/internal/objectstore"
 	"github.com/amagioss/opentams/internal/perftest"
 	"github.com/amagioss/opentams/internal/service"
 	"github.com/amagioss/opentams/internal/service/segment"
+	"github.com/amagioss/opentams/internal/storagebackend"
 )
 
 const (
@@ -143,6 +153,20 @@ func seedHTTPPerfSegments(t *testing.T, flID uuid.UUID, startSec, n int) {
 		if base+size > n {
 			size = n - base
 		}
+		var ob strings.Builder
+		ob.WriteString(`INSERT INTO objects (id, ref_count, deleting) VALUES `)
+		oargs := make([]any, 0, size)
+		for i := 0; i < size; i++ {
+			s := startSec + base + i
+			if i > 0 {
+				ob.WriteString(",")
+			}
+			fmt.Fprintf(&ob, "($%d, 1, false)", i+1)
+			oargs = append(oargs, fmt.Sprintf("o-httpperf-%d", s))
+		}
+		if _, err := tx.Exec(context.Background(), ob.String(), oargs...); err != nil {
+			t.Fatalf("seed objects base=%d: %v", base, err)
+		}
 		var sb strings.Builder
 		sb.WriteString(`INSERT INTO segments (flow_id, object_id, timerange, lower_ns, upper_ns, ts_offset) VALUES `)
 		args := make([]any, 0, size*5)
@@ -161,20 +185,6 @@ func seedHTTPPerfSegments(t *testing.T, flID uuid.UUID, startSec, n int) {
 		}
 		if _, err := tx.Exec(context.Background(), sb.String(), args...); err != nil {
 			t.Fatalf("seed segs base=%d: %v", base, err)
-		}
-		var ob strings.Builder
-		ob.WriteString(`INSERT INTO objects (id, ref_count, deleting) VALUES `)
-		oargs := make([]any, 0, size)
-		for i := 0; i < size; i++ {
-			s := startSec + base + i
-			if i > 0 {
-				ob.WriteString(",")
-			}
-			fmt.Fprintf(&ob, "($%d, 1, false)", i+1)
-			oargs = append(oargs, fmt.Sprintf("o-httpperf-%d", s))
-		}
-		if _, err := tx.Exec(context.Background(), ob.String(), oargs...); err != nil {
-			t.Fatalf("seed objects base=%d: %v", base, err)
 		}
 	}
 	if err := tx.Commit(context.Background()); err != nil {
@@ -199,6 +209,7 @@ func newPerfHandler(t *testing.T) *handlers.Handler {
 // =============================================================================
 // SCN-HTTP-PERF-01 — GET p99 ≤ 50ms for 100-segment page
 // =============================================================================
+// TC-SB-131: PERF-01 still passes
 func Test_SCN_HTTP_PERF_01_GetP99(t *testing.T) {
 	perftest.SkipIfShort(t)
 	requireHTTPPerfPool(t)
@@ -330,3 +341,92 @@ func Test_SCN_HTTP_PERF_04_Delete10kP99(t *testing.T) {
 		t.Errorf("elapsed = %v, want ≤ %v", elapsed, budget)
 	}
 }
+
+// =============================================================================
+// SCN-HTTP-PERF-05 — 1000-segment page with a real presign client
+// (TC-SB-130, NFR-SB-P5)
+// =============================================================================
+
+func newPerfPresignHandler(t *testing.T) *handlers.Handler {
+	t.Helper()
+	reg := prometheus.NewRegistry()
+	m, err := service.NewAppServiceMetrics(reg)
+	if err != nil {
+		t.Fatalf("NewAppServiceMetrics: %v", err)
+	}
+	cfg := &config.Config{
+		ObjectStoreEndpoint:        "http://minio:9000",
+		ObjectStoreBucket:          "media-prod",
+		ObjectStoreRegion:          "eu-west-1",
+		ObjectStoreAccessKeyID:     "perf-access-key",
+		ObjectStoreSecretAccessKey: "perf-secret-key",
+		ObjectStorePresignExpiry:   time.Hour,
+		StorageBackendProvider:     "minio",
+		StorageBackendProduct:      "s3",
+	}
+	store, err := objectstore.NewS3Store(cfg)
+	if err != nil {
+		t.Fatalf("NewS3Store: %v", err)
+	}
+	backends, err := storagebackend.FromConfig(cfg, store)
+	if err != nil {
+		t.Fatalf("FromConfig: %v", err)
+	}
+	svc := segment.New(segment.Deps{Meta: metastore.New(httpPerfPool), Logger: zap.NewNop(), Metrics: m})
+	return handlers.New(nil, cfg, nil, nil, svc, nil, freshIdem(), nil, backends)
+}
+
+func measurePerf05(t *testing.T, params api.GetFlowSegmentsParams, flowID uuid.UUID, h *handlers.Handler) time.Duration {
+	t.Helper()
+	samples := make([]time.Duration, httpPerf05Samples)
+	for i := range samples {
+		t0 := time.Now()
+		_, err := h.GetFlowSegments(context.Background(), api.GetFlowSegmentsRequestObject{
+			FlowId: flowID.String(),
+			Params: params,
+		})
+		samples[i] = time.Since(t0)
+		if err != nil {
+			t.Fatalf("GetFlowSegments[%d]: %v", i, err)
+		}
+	}
+	return perftest.P99(samples)
+}
+
+const httpPerf05Samples = 300
+
+// TC-SB-130: SCN-HTTP-PERF-05, 1000-segment page with a real presign client
+func Test_SCN_HTTP_PERF_05_PresignedPageP99(t *testing.T) {
+	perftest.SkipIfShort(t)
+	requireHTTPPerfPool(t)
+	flID := seedHTTPPerfFlow(t)
+	seedHTTPPerfSegments(t, flID, 1_000_000, 1000)
+	h := newPerfPresignHandler(t)
+	limit := 1000
+	unsigned := false
+
+	cases := []struct {
+		name   string
+		params api.GetFlowSegmentsParams
+		env    string
+		budget int
+	}{
+		{"no_filter", api.GetFlowSegmentsParams{Limit: &limit}, "OPENTAMS_PERF_HTTP_GET_1000_P99_MS", perf05BudgetNoFilterMS},
+		{"presigned_false", api.GetFlowSegmentsParams{Limit: &limit, Presigned: &unsigned}, "OPENTAMS_PERF_HTTP_GET_1000_UNSIGNED_P99_MS", perf05BudgetUnsignedMS},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := measurePerf05(t, c.params, flID, h)
+			t.Logf("PERF05 %s p99 = %v", c.name, got)
+			budget := perftest.EnvOverrideMS(c.env, c.budget)
+			if got > budget {
+				t.Errorf("p99 = %v, want ≤ %v", got, budget)
+			}
+		})
+	}
+}
+
+const (
+	perf05BudgetNoFilterMS = 100
+	perf05BudgetUnsignedMS = 14
+)

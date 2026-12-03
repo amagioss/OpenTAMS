@@ -108,7 +108,7 @@ The functional rules are in [`../functional-design/business-rules.md`](../functi
 - **NFR-SB-P2**: An unsigned URL costs one string join and one key escape. It makes no signature and no network call. Measured on an Apple M1 Pro: 0.23 µs and 4 allocations for each URL. A presigned GET URL costs 24.7 µs and 341 allocations.
 - **NFR-SB-P3**: The handler decides one time for each request which controlled entries survive the filters. It signs only if the presigned entry survives (BR-SB-41, BR-SB-42).
 - **NFR-SB-P4**: The `/service/storage-backends` body, the label, the tags, and the base URL are built one time at startup (BR-SB-12).
-- **NFR-SB-P5**: A new performance test, `SCN-HTTP-PERF-05`, measures a 1000-segment page with a real presign client in two cases: no filter, and `presigned=false`. The budgets come from a baseline (section 6, decision note).
+- **NFR-SB-P5**: A new performance test, `SCN-HTTP-PERF-05`, measures a 1000-segment page with a real presign client in two cases: no filter, and `presigned=false`. The budgets come from a baseline (section 6, decision note). Baseline, measured locally on an Apple M1 Pro with 7 runs: the highest p99 is 50.3 ms with no filter and 6.9 ms with `presigned=false`. The budgets are 100 ms and 14 ms. Override them with `OPENTAMS_PERF_HTTP_GET_1000_P99_MS` and `OPENTAMS_PERF_HTTP_GET_1000_UNSIGNED_P99_MS`. Measure again on the CI runner class and update the budgets.
 
 *Decision: set the budgets of `SCN-HTTP-PERF-05` from a baseline. The first implementation step measures p99 on the CI runner class. Each budget is two times the measured value. The test header and this document record the values. Rationale: real numbers, not estimates. Rejected: fixed budgets in this document.*
 
