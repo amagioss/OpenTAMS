@@ -9,8 +9,8 @@
 // Apple M1 Pro, not on the CI runner class. Re-measure on the CI runner
 // class and update the budgets and NFR-SB-P5. Budget = 2 x highest p99.
 //
-//	(a) 1000-segment page, no filter:       highest p99 50.3 ms of 7 runs, budget 100 ms
-//	(b) 1000-segment page, presigned=false: highest p99 6.9 ms of 7 runs, budget 14 ms
+//	(a) 1000-segment page, no filter:       highest p99 50.3 ms of 8 runs, budget 100 ms
+//	(b) 1000-segment page, presigned=false: highest p99 8.1 ms of 8 runs, budget 16 ms
 //
 // Harness wiring:
 //
@@ -111,7 +111,7 @@ func seedHTTPPerfFlow(t *testing.T) uuid.UUID {
 		_, _ = httpPerfPool.Exec(ctx, `DELETE FROM flows WHERE id = $1`, flID)
 		_, _ = httpPerfPool.Exec(ctx, `DELETE FROM sources WHERE id = $1`, srcID)
 		_, _ = httpPerfPool.Exec(ctx,
-			`DELETE FROM objects WHERE id LIKE 'o-httpperf-%' AND ref_count = 0`)
+			`DELETE FROM objects WHERE id LIKE 'o-httpperf-%'`)
 	})
 	return flID
 }
@@ -202,7 +202,7 @@ func newPerfHandler(t *testing.T) *handlers.Handler {
 		t.Fatalf("NewAppServiceMetrics: %v", err)
 	}
 	ms := metastore.New(httpPerfPool)
-	svc := segment.New(segment.Deps{Meta: ms, Logger: zap.NewNop(), Metrics: m})
+	svc := segment.New(segment.Deps{Meta: ms, Logger: zap.NewNop(), Metrics: m, ControlledStorageID: "default"})
 	return handlers.New(nil, testConfig(), nil, nil, svc, nil, freshIdem(), nil, testRegistry(newFakeURLs()))
 }
 
@@ -428,5 +428,5 @@ func Test_SCN_HTTP_PERF_05_PresignedPageP99(t *testing.T) {
 
 const (
 	perf05BudgetNoFilterMS = 100
-	perf05BudgetUnsignedMS = 14
+	perf05BudgetUnsignedMS = 16
 )
