@@ -45,40 +45,6 @@ type DeleteResult struct {
 	Error error
 }
 
-// BackendInfo captures the deployment-wide single-backend identity used
-// by URL projection (D-2: Phase 1 ships exactly one storage backend).
-// The triple <Provider, Region, StoreProduct> drives the response label
-// `<provider>.<region>:<store_product>:opentams` (BR-HTTP-05).
-//
-// StorageID is the opaque identifier persisted on `objects.storage_id`
-// so future multi-backend deployments can correlate per-object placement
-// with this info — Phase 1 leaves it constant per process.
-type BackendInfo struct {
-	StorageID    string
-	Provider     string
-	Region       string
-	StoreProduct string
-}
-
-// DownloadURLOpts customises GenerateDownloadURL. `Presigned` is the
-// `?presigned` query-param projection: `nil` (omitted) and `&true` both
-// compute the signed HTTPS URL; `&false` short-circuits — `PresignedURL`
-// is left empty and no presign call is made (REQ-HTTP-22, INV-HTTP-04c).
-type DownloadURLOpts struct {
-	Presigned *bool
-}
-
-// DownloadURLSet is the projection-input shape returned by
-// GenerateDownloadURL. The handler decides which entries to surface in
-// the response based on `?presigned` filtering and BYOS rules; the
-// objectstore returns the raw materials.
-type DownloadURLSet struct {
-	StorageID    string
-	StorageURI   string // canonical s3:// URI, always non-empty for controlled.
-	PresignedURL string // signed HTTPS URL; empty when Presigned == &false.
-	Backend      BackendInfo
-}
-
 // Store is the full object-store interface. The DeleteObjects slice is
 // scoped here for the GC worker; URL minting is for handlers and storage
 // allocation.
@@ -86,8 +52,6 @@ type Store interface {
 	ObjectURL(objectID string) string
 	PresignGetURL(ctx context.Context, objectID string) (string, error)
 	PresignPutURL(ctx context.Context, objectID, contentType string) (string, error)
-	GenerateUploadURL(ctx context.Context, objectID, contentType string) (string, error)
-	GenerateDownloadURL(ctx context.Context, objectID string, opts DownloadURLOpts) (DownloadURLSet, error)
 	DeleteObjects(ctx context.Context, ids []string) ([]DeleteResult, error)
 	HealthCheck(ctx context.Context) error
 }
@@ -119,7 +83,6 @@ type S3Store struct {
 	presign presignAPI
 	bucket  string
 	expiry  time.Duration
-	backend BackendInfo
 	baseURL string
 	// sdkEndpoint is true when OBJECT_STORE_ENDPOINT is empty and the
 	// AWS SDK settings supplied the endpoint (BR-SB-09).
@@ -167,15 +130,6 @@ func NewS3Store(cfg *config.Config) (*S3Store, error) {
 		presign:     s3.NewPresignClient(client),
 		bucket:      cfg.ObjectStoreBucket,
 		expiry:      cfg.ObjectStorePresignExpiry,
-		backend: BackendInfo{
-			Provider:     cfg.StorageBackendProvider,
-			Region:       cfg.ObjectStoreRegion,
-			StoreProduct: cfg.StorageBackendProduct,
-			// StorageID is config-driven; left empty here so callers that
-			// need it (DB-side `objects.storage_id` writes) supply it
-			// explicitly. Phase 1 has exactly one backend, so the value is
-			// constant per process.
-		},
 	}, nil
 }
 
@@ -245,75 +199,6 @@ func (s *S3Store) PresignPutURL(ctx context.Context, objectID, contentType strin
 // case (tests for presign use a real *s3.PresignClient via NewS3Store).
 func NewWithBackend(backend s3API, bucket string, expiry time.Duration) *S3Store {
 	return &S3Store{client: backend, bucket: bucket, expiry: expiry}
-}
-
-// NewWithBackendInfo is the test-friendly constructor that injects both
-// an s3API and a presignAPI alongside the BackendInfo used by URL
-// projection. Production code uses NewS3Store; this exists so tests
-// can drive GenerateDownloadURL without spinning up a real PresignClient.
-func NewWithBackendInfo(backend s3API, presign presignAPI, bucket string, expiry time.Duration, info BackendInfo) *S3Store {
-	return &S3Store{
-		client:  backend,
-		presign: presign,
-		bucket:  bucket,
-		expiry:  expiry,
-		backend: info,
-	}
-}
-
-// GenerateUploadURL returns a presigned PUT URL. Pure crypto — no backend
-// network call. (INV-OBJ-02 covers the read-side counterpart.)
-func (s *S3Store) GenerateUploadURL(ctx context.Context, objectID, contentType string) (string, error) {
-	if s.presign == nil {
-		return "", fmt.Errorf("%w: presign client not configured", ErrInvalidInput)
-	}
-	req, err := s.presign.PresignPutObject(ctx, &s3.PutObjectInput{
-		Bucket:      aws.String(s.bucket),
-		Key:         aws.String(objectID),
-		ContentType: aws.String(contentType),
-	}, s3.WithPresignExpires(s.expiry))
-	if err != nil {
-		return "", fmt.Errorf("objectstore: GenerateUploadURL: %w", err)
-	}
-	return req.URL, nil
-}
-
-// GenerateDownloadURL returns the projection-input URL set for objectID.
-// Pure crypto — MUST NOT make a network call to the backend (INV-OBJ-02
-// read counterpart).
-//
-// `opts.Presigned == &false` short-circuits the signing call entirely
-// (REQ-HTTP-22, INV-HTTP-04c): `PresignedURL` is left empty and the
-// presigner is never invoked. `nil` and `&true` both compute the signed
-// HTTPS URL; the handler is responsible for filtering `s3://` out when
-// `?presigned=true`.
-//
-// `StorageURI` is `s3://<bucket>/<objectID>` regardless of the
-// short-circuit — handlers may use it for logs even when the response
-// omits the s3:// entry.
-func (s *S3Store) GenerateDownloadURL(ctx context.Context, objectID string, opts DownloadURLOpts) (DownloadURLSet, error) {
-	set := DownloadURLSet{
-		StorageID:  s.backend.StorageID,
-		StorageURI: "s3://" + s.bucket + "/" + objectID,
-		Backend:    s.backend,
-	}
-
-	skipSign := opts.Presigned != nil && !*opts.Presigned
-	if skipSign {
-		return set, nil
-	}
-	if s.presign == nil {
-		return DownloadURLSet{}, fmt.Errorf("%w: presign client not configured", ErrInvalidInput)
-	}
-	req, err := s.presign.PresignGetObject(ctx, &s3.GetObjectInput{
-		Bucket: aws.String(s.bucket),
-		Key:    aws.String(objectID),
-	}, s3.WithPresignExpires(s.expiry))
-	if err != nil {
-		return DownloadURLSet{}, fmt.Errorf("objectstore: GenerateDownloadURL: %w", err)
-	}
-	set.PresignedURL = req.URL
-	return set, nil
 }
 
 // HealthCheck issues HeadBucket. Used by readiness; nil ⇒ reachable.
