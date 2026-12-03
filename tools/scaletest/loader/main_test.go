@@ -2,9 +2,25 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/amagioss/opentams/tools/scaletest/dataset"
 )
+
+func TestLoadFunc_WithEmptyStorageID_FailsBeforeUsingThePool(t *testing.T) {
+	plan, err := dataset.Compose(dataset.Preset6(1000))
+	if err != nil {
+		t.Fatalf("compose plan: %v", err)
+	}
+
+	err = Load(context.Background(), nil, plan, 42, LoadOptions{})
+
+	if err == nil || !strings.Contains(err.Error(), "--storage-id is required") {
+		t.Fatalf("Load with empty StorageID: want the --storage-id error, got %v", err)
+	}
+}
 
 func TestLoad_WithoutStorageID_FailsBeforeDatabaseAccessAndSaysWhereToFindIt(t *testing.T) {
 	t.Setenv("DB_HOST", "")
