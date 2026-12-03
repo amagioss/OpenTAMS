@@ -46,6 +46,7 @@ type cliFlags struct {
 	samples        int
 	warmup         int
 	reportPath     string
+	storageID      string
 }
 
 func main() {
@@ -146,10 +147,15 @@ func newRunCmd() *cobra.Command {
 		"Discarded warm-up calls per bucket (prime caches/plans)")
 	cmd.Flags().StringVar(&f.reportPath, "report", "",
 		"Write the JSON report to this path (default: stdout)")
+	cmd.Flags().StringVar(&f.storageID, "storage-id", "",
+		"storage_id of the objects that write buckets create: the storage ID of the server and GC under test (required)")
 	return cmd
 }
 
 func runBench(cmd *cobra.Command, f *cliFlags) error {
+	if err := dbenv.CheckStorageID(f.storageID); err != nil {
+		return err
+	}
 	selected, unknown := findBuckets(f.buckets)
 	if len(unknown) > 0 {
 		return fmt.Errorf("unknown bucket(s): %s (see list-buckets)", strings.Join(unknown, ", "))
@@ -181,12 +187,13 @@ func runBench(cmd *cobra.Command, f *cliFlags) error {
 	defer pool.Close()
 
 	env := &benchEnv{
-		store:   metastore.New(pool),
-		pool:    pool,
-		gen:     dataset.NewGen(plan, f.seed),
-		plan:    plan,
-		samples: f.samples,
-		warmup:  f.warmup,
+		store:     metastore.New(pool),
+		pool:      pool,
+		gen:       dataset.NewGen(plan, f.seed),
+		plan:      plan,
+		samples:   f.samples,
+		warmup:    f.warmup,
+		storageID: f.storageID,
 	}
 
 	errOut := cmd.ErrOrStderr()

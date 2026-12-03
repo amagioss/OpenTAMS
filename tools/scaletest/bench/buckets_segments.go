@@ -14,9 +14,8 @@ import (
 // Tunables for the multi-segment buckets. Kept modest so a bucket's
 // total dataset mutation stays bounded (see destructiveness note below).
 const (
-	benchControlledStorageID = "default" // stamped on controlled inserts
-	benchBulkSize            = 100       // segments per register-bulk batch
-	benchDeleteWindow        = 10        // segments removed per delete-by-timerange call
+	benchBulkSize     = 100 // segments per register-bulk batch
+	benchDeleteWindow = 10  // segments removed per delete-by-timerange call
 
 	// benchRegionStride separates the append regions of the write buckets
 	// so a single multi-bucket run is collision-free: each append-style
@@ -159,7 +158,7 @@ func (e *benchEnv) appendInsert(flowIdx, segIdx int64, objectID string) (metasto
 	}
 	return metastore.InsertBatch{
 		FlowID:              e.gen.Flow(flowIdx).ID,
-		ControlledStorageID: benchControlledStorageID,
+		ControlledStorageID: e.storageID,
 		Segments:            []domain.Segment{seg},
 	}, nil
 }
@@ -219,7 +218,7 @@ func runRegisterBulk(ctx context.Context, e *benchEnv) (report.BucketResult, err
 		}
 		_, ierr := e.store.InsertSegments(ctx, metastore.InsertBatch{
 			FlowID:              e.gen.Flow(fi).ID,
-			ControlledStorageID: benchControlledStorageID,
+			ControlledStorageID: e.storageID,
 			Segments:            segs,
 		})
 		return ierr
@@ -242,7 +241,7 @@ func runOverlapRejection(ctx context.Context, e *benchEnv) (report.BucketResult,
 		}
 		_, ierr := e.store.InsertSegments(ctx, metastore.InsertBatch{
 			FlowID:              e.gen.Flow(fi).ID,
-			ControlledStorageID: benchControlledStorageID,
+			ControlledStorageID: e.storageID,
 			Segments:            []domain.Segment{seg},
 		})
 		// The rejection IS the measured path: ErrSegmentOverlap is success.

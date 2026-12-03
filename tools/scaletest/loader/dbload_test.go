@@ -16,6 +16,8 @@ import (
 	"github.com/amagioss/opentams/tools/scaletest/dataset"
 )
 
+const loadStorageID = "a6259891-1a49-5ba3-9e0e-4cd9557924ba"
+
 // allowedSegmentsSurvivors lists the constraints and indexes that
 // SHOULD remain on `segments` after dropSegmentsConstraintsAndIndex
 // runs. Anything else surviving the drop step would silently slow the
@@ -80,6 +82,7 @@ func TestLoadEndToEnd_Small(t *testing.T) {
 	opts := LoadOptions{
 		ChunkSize: 250, // 40 chunks for 10k segments, 4 for 1k flows, etc.
 		Workers:   4,   // parallel segments-COPY across 4 workers
+		StorageID: loadStorageID,
 		ProgressFn: func(table string, _ /*done*/, _ /*total*/ int64) {
 			progressMu.Lock()
 			defer progressMu.Unlock()
@@ -189,16 +192,16 @@ func TestLoadEndToEnd_Small(t *testing.T) {
 	}
 
 	// Sweep 1 deletes only objects whose storage_id is NULL or the
-	// configured storage ID (BR-GC-30). Loaded objects are controlled
-	// objects of the default backend, so every row carries "default".
-	var notDefault int64
+	// configured storage ID (BR-GC-30). Every loaded row carries the
+	// --storage-id value.
+	var otherStorageID int64
 	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM objects WHERE storage_id IS DISTINCT FROM 'default'`).
-		Scan(&notDefault); err != nil {
+		`SELECT count(*) FROM objects WHERE storage_id IS DISTINCT FROM $1`, loadStorageID).
+		Scan(&otherStorageID); err != nil {
 		t.Errorf("storage_id query: %v", err)
 	}
-	if notDefault != 0 {
-		t.Errorf("objects with storage_id other than 'default': %d", notDefault)
+	if otherStorageID != 0 {
+		t.Errorf("objects with storage_id other than %q: %d", loadStorageID, otherStorageID)
 	}
 }
 
@@ -230,7 +233,7 @@ func TestReset_TruncatesLoaderTables(t *testing.T) {
 	}
 
 	// Phase 1: load and confirm tables are populated.
-	if err := Load(ctx, pool, plan, 7, LoadOptions{ChunkSize: 100}); err != nil {
+	if err := Load(ctx, pool, plan, 7, LoadOptions{ChunkSize: 100, StorageID: loadStorageID}); err != nil {
 		t.Fatalf("first Load: %v", err)
 	}
 	var segs int64
@@ -271,7 +274,7 @@ func TestReset_TruncatesLoaderTables(t *testing.T) {
 	// Phase 4: a follow-up Load works (no duplicate-PK errors from
 	// leftover rows). This is the actual operational scenario the
 	// --reset flag exists to support.
-	if err := Load(ctx, pool, plan, 7, LoadOptions{ChunkSize: 100}); err != nil {
+	if err := Load(ctx, pool, plan, 7, LoadOptions{ChunkSize: 100, StorageID: loadStorageID}); err != nil {
 		t.Fatalf("Load after Reset: %v", err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM segments`).Scan(&segs); err != nil {
@@ -339,7 +342,7 @@ func TestLoaderRebuildMatchesMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Compose: %v", err)
 	}
-	if err := Load(ctx, poolB, plan, 1, LoadOptions{ChunkSize: 100}); err != nil {
+	if err := Load(ctx, poolB, plan, 1, LoadOptions{ChunkSize: 100, StorageID: loadStorageID}); err != nil {
 		t.Fatalf("Load B: %v", err)
 	}
 	ddlB, err := captureSegmentsDDL(ctx, poolB)

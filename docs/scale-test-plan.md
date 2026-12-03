@@ -177,6 +177,11 @@ Three independently deliverable components plus reporting.
   `ref_count` consistent. The GiST exclusion constraint is created after the bulk COPY for
   load speed, then validated; steady-state insert tests run with it enabled.
   After load it produces a **snapshot** (`pg_dump`/volume snapshot) for restore.
+  `scaletest-loader load` requires `--storage-id`. The loader writes this value to
+  `storage_id` of each loaded object. Use the `storage_id` of the INFO line
+  `storage backend` of the server and GC under test, or the output of
+  `tamsctl service storage-backends`. With a different value, sweep 1 skips the
+  loaded objects (BR-GC-30).
   The deterministic generator lives in a shared, pgx-free package
   (`tools/scaletest/dataset/`) so the bench and HTTP tiers replay the same
   `(plan, seed)` to derive any flow_id / object_id without lookup queries.
@@ -438,10 +443,11 @@ across the three binaries.
    distribution, FK integrity, `ref_count` consistency; GiST exclusion holds post-load.
 2. DB-direct tier: build once (`go build -o scaletest-bench ./tools/scaletest/bench`),
    copy the binary to the measurement host, then
-   `DB_HOST=… scaletest-bench run --preset=6 --segments=500000000 --seed=42 --bucket=…`
+   `DB_HOST=… scaletest-bench run --preset=6 --segments=500000000 --seed=42 --storage-id=<id> --bucket=…`
    emits the per-bucket p50/p95/p99/max report compared to budgets. `--preset`,
    `--segments`, and `--seed` MUST match the load so the bench addresses the
-   right rows. Write/delete buckets mutate the dataset — restore the snapshot
+   right rows. `--storage-id` is required and has the same value as for the loader.
+   Write/delete buckets mutate the dataset — restore the snapshot
    between measured runs (§7).
 3. HTTP tier: run the API (dev-auth) against a restored snapshot, then build once
    (`go build -o scaletest-loadgen ./tools/scaletest/loadgen`) and from the

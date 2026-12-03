@@ -42,6 +42,7 @@ type cliFlags struct {
 	copyChunkRows  int64
 	workers        int64
 	reset          bool
+	storageID      string
 }
 
 func main() {
@@ -134,6 +135,9 @@ func newLoadCmd() *cobra.Command {
 		Use:   "load",
 		Short: "Apply the plan against the Postgres targeted by DB_* env vars",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := dbenv.CheckStorageID(f.storageID); err != nil {
+				return err
+			}
 			k, err := knobsFromFlags(&f)
 			if err != nil {
 				return err
@@ -197,6 +201,7 @@ func newLoadCmd() *cobra.Command {
 			opts := LoadOptions{
 				ChunkSize: f.copyChunkRows,
 				Workers:   workers,
+				StorageID: f.storageID,
 				ProgressFn: func(table string, done, total int64) {
 					pct := float64(done) / float64(total) * 100
 					elapsed := time.Since(start).Round(time.Second)
@@ -223,6 +228,8 @@ func newLoadCmd() *cobra.Command {
 	// subcommands.
 	cmd.Flags().BoolVar(&f.reset, "reset", false,
 		"TRUNCATE all loader tables (RESTART IDENTITY CASCADE) before loading. Destructive.")
+	cmd.Flags().StringVar(&f.storageID, "storage-id", "",
+		"storage_id of every loaded object: the storage ID of the server and GC under test (required)")
 	return cmd
 }
 
