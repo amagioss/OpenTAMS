@@ -3,83 +3,79 @@ package handlers_test
 import (
 	"context"
 	"encoding/json"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/amagioss/opentams/internal/config"
 	"github.com/amagioss/opentams/internal/httpx/health"
 	"github.com/amagioss/opentams/internal/idempotency"
 	"github.com/amagioss/opentams/internal/metastore"
-	"github.com/amagioss/opentams/internal/objectstore"
+	"github.com/amagioss/opentams/internal/storagebackend"
 	"github.com/amagioss/opentams/internal/timerange"
 )
 
-// fakeObjectStore is a hand-rolled stand-in for objectstore.Store, scoped
-// to the URL-projection scenarios. Test cases set scripted returns per
-// objectID via `download` and assert call counts via the atomic counter.
-type fakeObjectStore struct {
-	mu                  sync.Mutex
-	download            map[string]objectstore.DownloadURLSet
-	downloadErr         map[string]error
-	generateDownloadCnt atomic.Int32
-	signCallCnt         atomic.Int32 // increments only when a signed URL is computed
-	lastOpts            map[string]objectstore.DownloadURLOpts
+// Fixtures of the test plan, section 0. testStorageID is the derived ID
+// for http://minio:9000 and media-prod.
+const (
+	testStorageID  = "a6259891-1a49-5ba3-9e0e-4cd9557924ba"
+	testLabel      = "minio.eu-west-1:s3:opentams"
+	testObjectBase = "http://minio:9000/media-prod/"
+	testObjectID   = "1b7f0d3e-4c55-4a8e-9a43-0f6f7e1c2d90"
+)
+
+// fakeURLs is a fake of storagebackend.URLs. It counts the calls of each
+// method. presignGetErr, if set, gives the error of PresignGetURL.
+type fakeURLs struct {
+	presignGetErr   func(objectID string) error
+	objectURLCalls  atomic.Int32
+	presignGetCalls atomic.Int32
+	presignPutCalls atomic.Int32
 }
 
-func newFakeObjectStore() *fakeObjectStore {
-	return &fakeObjectStore{
-		download:    map[string]objectstore.DownloadURLSet{},
-		downloadErr: map[string]error{},
-		lastOpts:    map[string]objectstore.DownloadURLOpts{},
+func newFakeURLs() *fakeURLs { return &fakeURLs{} }
+
+func (f *fakeURLs) ObjectURL(objectID string) string {
+	f.objectURLCalls.Add(1)
+	return testObjectBase + objectID
+}
+
+func (f *fakeURLs) PresignGetURL(_ context.Context, objectID string) (string, error) {
+	f.presignGetCalls.Add(1)
+	if f.presignGetErr != nil {
+		if err := f.presignGetErr(objectID); err != nil {
+			return "", err
+		}
 	}
+	return testObjectBase + objectID + "?X-Amz-Signature=fake", nil
 }
 
-func (f *fakeObjectStore) ObjectURL(objectID string) string {
-	return "https://fake.example/" + objectID
-}
-
-func (f *fakeObjectStore) PresignGetURL(context.Context, string) (string, error) { return "", nil }
-
-func (f *fakeObjectStore) PresignPutURL(context.Context, string, string) (string, error) {
+func (f *fakeURLs) PresignPutURL(context.Context, string, string) (string, error) {
+	f.presignPutCalls.Add(1)
 	return "", nil
 }
 
-func (f *fakeObjectStore) GenerateUploadURL(_ context.Context, _, _ string) (string, error) {
-	return "", nil
+// backendConfig holds the fixture values of the test plan, section 0,
+// with the MinIO endpoint. Pass "" for no endpoint.
+func backendConfig(endpoint string) *config.Config {
+	return &config.Config{
+		ObjectStoreEndpoint:    endpoint,
+		ObjectStoreBucket:      "media-prod",
+		ObjectStoreRegion:      "eu-west-1",
+		StorageBackendProvider: "minio",
+		StorageBackendProduct:  "s3",
+	}
 }
 
-func (f *fakeObjectStore) GenerateDownloadURL(_ context.Context, objectID string, opts objectstore.DownloadURLOpts) (objectstore.DownloadURLSet, error) {
-	f.generateDownloadCnt.Add(1)
-	f.mu.Lock()
-	f.lastOpts[objectID] = opts
-	f.mu.Unlock()
-
-	if err, ok := f.downloadErr[objectID]; ok && err != nil {
-		return objectstore.DownloadURLSet{}, err
+// testRegistry builds the registry of TC-SB-021 with the MinIO endpoint.
+func testRegistry(urls storagebackend.URLs) *storagebackend.Registry {
+	reg, err := storagebackend.FromConfig(backendConfig("http://minio:9000"), urls)
+	if err != nil {
+		panic(err)
 	}
-	set := f.download[objectID]
-	skipSign := opts.Presigned != nil && !*opts.Presigned
-	if !skipSign && set.PresignedURL != "" {
-		f.signCallCnt.Add(1)
-	}
-	if skipSign {
-		// Mirror real S3Store: short-circuit clears PresignedURL.
-		set.PresignedURL = ""
-	}
-	return set, nil
+	return reg
 }
-
-func (f *fakeObjectStore) DeleteObjects(_ context.Context, ids []string) ([]objectstore.DeleteResult, error) {
-	out := make([]objectstore.DeleteResult, len(ids))
-	for i, id := range ids {
-		out[i] = objectstore.DeleteResult{ID: id}
-	}
-	return out, nil
-}
-
-func (f *fakeObjectStore) HealthCheck(_ context.Context) error { return nil }
 
 // mockChecker — hand-rolled fake for health.Checker, function-field style
 // consistent with the other mocks in this file.

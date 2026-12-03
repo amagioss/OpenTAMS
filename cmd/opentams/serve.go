@@ -188,7 +188,7 @@ func newAPIServer(cfg *config.Config, log *zap.Logger, reg *metrics.Registry, po
 		return nil, nil, fmt.Errorf("auth: %w", err)
 	}
 
-	h := handlers.New(log, cfg, ms, flowSvc, segSvc, storSvc, idmStore, checker, obj)
+	h := handlers.New(log, cfg, ms, flowSvc, segSvc, storSvc, idmStore, checker, backends)
 
 	srv, err := server.New(server.Deps{
 		Config:       cfg,

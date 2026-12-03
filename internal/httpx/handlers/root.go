@@ -3,8 +3,6 @@ package handlers
 import (
 	"context"
 
-	"github.com/google/uuid"
-
 	"github.com/amagioss/opentams/gen/api"
 	"github.com/amagioss/opentams/internal/timerange"
 )
@@ -13,8 +11,6 @@ const (
 	tamsAPIVersion  = "8.0"
 	tamsServiceType = "urn:x-tams:service:tams"
 )
-
-var storageBackendNS = uuid.MustParse("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
 
 func (h *Handler) GetRoot(ctx context.Context, req api.GetRootRequestObject) (api.GetRootResponseObject, error) {
 	return api.GetRoot200JSONResponse([]string{"service", "flows", "sources", "flow-delete-requests"}), nil
@@ -38,17 +34,9 @@ func (h *Handler) HeadService(ctx context.Context, req api.HeadServiceRequestObj
 	return api.HeadService200Response{}, nil
 }
 
+// GetStorageBackends returns the list that New built (BR-SB-10, BR-SB-12).
 func (h *Handler) GetStorageBackends(ctx context.Context, req api.GetStorageBackendsRequestObject) (api.GetStorageBackendsResponseObject, error) {
-	id := uuid.NewSHA1(storageBackendNS, []byte(h.cfg.StorageBackendProvider+"/"+h.cfg.ObjectStoreRegion+"/"+h.cfg.ObjectStoreBucket))
-	region := h.cfg.ObjectStoreRegion
-	backends := api.StorageBackendsList{{
-		Id:           id.String(),
-		Provider:     h.cfg.StorageBackendProvider,
-		StoreProduct: h.cfg.StorageBackendProduct,
-		StoreType:    api.StorageBackendsListStoreTypeHttpObjectStore,
-		Region:       &region,
-	}}
-	return api.GetStorageBackends200JSONResponse(backends), nil
+	return api.GetStorageBackends200JSONResponse(h.storageBackendList), nil
 }
 
 func (h *Handler) HeadStorageBackends(ctx context.Context, req api.HeadStorageBackendsRequestObject) (api.HeadStorageBackendsResponseObject, error) {

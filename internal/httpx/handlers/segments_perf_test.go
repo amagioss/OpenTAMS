@@ -11,9 +11,9 @@
 //	   ↓
 //	real segment.Service
 //	   ↓
-//	handlers.Handler ← fakeObjectStore (URL projection only;
-//	                                     bytes never move on this path
-//	                                     per INV-SEG-06)
+//	handlers.Handler ← fakeURLs (URL projection only;
+//	                             bytes never move on this path
+//	                             per INV-SEG-06)
 //
 // The handler is invoked at its StrictServerInterface method boundary —
 // the same conversion + service + JSON encode path the Gin adapter
@@ -183,7 +183,7 @@ func seedHTTPPerfSegments(t *testing.T, flID uuid.UUID, startSec, n int) {
 }
 
 // newPerfHandler wires a real handlers.Handler against the integration
-// pool, with the local fakeObjectStore for URL projection.
+// pool, with a registry over the local fakeURLs for URL projection.
 func newPerfHandler(t *testing.T) *handlers.Handler {
 	t.Helper()
 	reg := prometheus.NewRegistry()
@@ -193,8 +193,7 @@ func newPerfHandler(t *testing.T) *handlers.Handler {
 	}
 	ms := metastore.New(httpPerfPool)
 	svc := segment.New(segment.Deps{Meta: ms, Logger: zap.NewNop(), Metrics: m})
-	objs := newFakeObjectStore()
-	return handlers.New(nil, testConfig(), nil, nil, svc, nil, freshIdem(), nil, objs)
+	return handlers.New(nil, testConfig(), nil, nil, svc, nil, freshIdem(), nil, testRegistry(newFakeURLs()))
 }
 
 // =============================================================================
