@@ -287,3 +287,81 @@ func TestAllocateObjects_ConcurrentSameIDTwoFlows_OneWinsWithoutDeadlock(t *test
 		t.Errorf("allocation rows x1: got %d, want 1", n)
 	}
 }
+
+func gcAllocateOnStorage(flowID uuid.UUID, storageID string, ids ...string) error {
+	return New(testPool).AllocateObjects(context.Background(), AllocateParams{
+		FlowID: flowID, StorageID: storageID, TTL: 2 * time.Hour, IDs: ids, Requested: true,
+	})
+}
+
+func gcAllocationState(t *testing.T, id string) (storageID string, flowID uuid.UUID, expiresAt time.Time) {
+	t.Helper()
+	err := testPool.QueryRow(context.Background(),
+		`SELECT storage_id, flow_id, expires_at FROM allocations WHERE id = $1`, id).Scan(&storageID, &flowID, &expiresAt)
+	if err != nil {
+		t.Fatalf("read allocation %q: %v", id, err)
+	}
+	return storageID, flowID, expiresAt
+}
+
+// TC-SB-085: a re-request for a different backend
+func TestAllocateObjects_RequestedIDOnOtherStorage_ReturnsWrongStorageAndKeepsRow(t *testing.T) {
+	resetGCTables(t)
+	gcSeedFlow(t, testPool, gcFlowF, false)
+	gcExec(t, testPool, `INSERT INTO allocations (id, flow_id, storage_id, expires_at)
+		VALUES ('obj-1', $1, 'S1', now() + interval '10 minutes')`, gcFlowF)
+	_, _, expiresBefore := gcAllocationState(t, "obj-1")
+
+	err := gcAllocateOnStorage(gcFlowF, "S2", "obj-1")
+
+	gcRequireObjectError(t, err, "obj-1", ErrObjectWrongStorage)
+	storageID, _, expiresAfter := gcAllocationState(t, "obj-1")
+	if storageID != "S1" || !expiresAfter.Equal(expiresBefore) {
+		t.Errorf("row changed: storage_id=%q expires_at=%v, want S1 and %v", storageID, expiresAfter, expiresBefore)
+	}
+
+	if err := gcAllocateOnStorage(gcFlowF, "S1", "obj-1"); err != nil {
+		t.Fatalf("same-storage re-request: %v", err)
+	}
+	storageID, _, expiresAfter = gcAllocationState(t, "obj-1")
+	if storageID != "S1" {
+		t.Errorf("storage_id: got %q, want S1", storageID)
+	}
+	if !expiresAfter.After(expiresBefore) {
+		t.Errorf("expires_at not extended: %v -> %v", expiresBefore, expiresAfter)
+	}
+}
+
+// TC-SB-086: the sequence of the checks
+func TestAllocateObjects_RequestedIDWithSeveralMismatches_ChecksDeletingThenFlowThenStorage(t *testing.T) {
+	t.Run("other flow and other storage gives wrong-flow", func(t *testing.T) {
+		resetGCTables(t)
+		gcSeedFlow(t, testPool, gcFlowF, false)
+		gcExec(t, testPool, `INSERT INTO allocations (id, flow_id, storage_id, expires_at)
+			VALUES ('x1', $1, 'S1', now() + interval '1 hour')`, gcFlowG)
+		_, _, expiresBefore := gcAllocationState(t, "x1")
+
+		err := gcAllocateOnStorage(gcFlowF, "S2", "x1")
+
+		gcRequireObjectError(t, err, "x1", ErrObjectWrongFlow)
+		storageID, flowID, expiresAfter := gcAllocationState(t, "x1")
+		if storageID != "S1" || flowID != gcFlowG || !expiresAfter.Equal(expiresBefore) {
+			t.Errorf("row changed: storage_id=%q flow_id=%s expires_at=%v", storageID, flowID, expiresAfter)
+		}
+	})
+	t.Run("deleting, same flow, other storage gives deleting", func(t *testing.T) {
+		resetGCTables(t)
+		gcSeedFlow(t, testPool, gcFlowF, false)
+		gcExec(t, testPool, `INSERT INTO allocations (id, flow_id, storage_id, expires_at, deleting, claimed_at)
+			VALUES ('x1', $1, 'S1', now() + interval '1 hour', true, now())`, gcFlowF)
+		_, _, expiresBefore := gcAllocationState(t, "x1")
+
+		err := gcAllocateOnStorage(gcFlowF, "S2", "x1")
+
+		gcRequireObjectError(t, err, "x1", ErrObjectDeleting)
+		storageID, _, expiresAfter := gcAllocationState(t, "x1")
+		if storageID != "S1" || !expiresAfter.Equal(expiresBefore) {
+			t.Errorf("row changed: storage_id=%q expires_at=%v", storageID, expiresAfter)
+		}
+	})
+}

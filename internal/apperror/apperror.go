@@ -28,6 +28,8 @@ const (
 	ErrObjectNotAllocated     ErrorCode = "object-not-allocated"
 	ErrObjectWrongFlow        ErrorCode = "object-wrong-flow"
 	ErrObjectDeleting         ErrorCode = "object-deleting"
+	ErrUnknownStorageID       ErrorCode = "unknown-storage-id"
+	ErrObjectWrongStorage     ErrorCode = "object-wrong-storage"
 	ErrVFRFrameRateConflict   ErrorCode = "vfr-frame-rate-conflict"
 	ErrBatchTooLarge          ErrorCode = "batch-too-large"
 	ErrUnauthorized           ErrorCode = "unauthorized"
@@ -62,6 +64,8 @@ var catalogue = map[ErrorCode]catalogueEntry{
 	ErrObjectNotAllocated:     {400, "Object Not Allocated"},
 	ErrObjectWrongFlow:        {400, "Object Allocated to Another Flow"},
 	ErrObjectDeleting:         {400, "Object Being Deleted"},
+	ErrUnknownStorageID:       {400, "Unknown Storage ID"},
+	ErrObjectWrongStorage:     {400, "Object Allocated to Another Storage Backend"},
 	ErrVFRFrameRateConflict:   {400, "VFR Frame Rate Conflict"},
 	ErrBatchTooLarge:          {400, "Batch Too Large"},
 	ErrUnauthorized:           {401, "Unauthorized"},
