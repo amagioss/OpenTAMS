@@ -45,9 +45,9 @@ status: Complete
 - Rules: BR-GC-01, BR-GC-02.
 
 **TC-GC-002: The service sends the IDs and settings to the store.** Unit, `internal/service/storage`.
-- Given: a fake store that records its arguments, a fake object store that returns `https://u/<id>`, storage ID `default`, presign expiry 1h.
-- When: `AllocateStorage(ctx, F, AllocateRequest{Limit: ptr(2)})`.
-- Then: `GenerateUploadURL` is called 2 times before `AllocateObjects`. `AllocateObjects` is called once with `Requested = false`, `TTL = 1h`, `StorageID = "default"`, and `IDs` equal to the 2 IDs of the response, in the same sequence.
+- Given: a fake store that records its arguments, a fake `storagebackend.URLs` whose `PresignPutURL` returns `https://u/<id>`, in a registry with one backend of ID `a6259891-1a49-5ba3-9e0e-4cd9557924ba`, allocation TTL 1h.
+- When: `AllocateStorage(ctx, F, AllocateRequest{Limit: ptr(2), Presigned: true})`.
+- Then: `PresignPutURL` is called 2 times before `AllocateObjects`. `AllocateObjects` is called once with `Requested = false`, `TTL = 1h`, `StorageID = "a6259891-1a49-5ba3-9e0e-4cd9557924ba"` (the registry ID), and `IDs` equal to the 2 IDs of the response, in the same sequence.
 - Rules: BR-GC-01, BR-GC-05.
 
 **TC-GC-003: Mode `object_ids` with new IDs keeps the request sequence.** Unit, `internal/service/storage`.

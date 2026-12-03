@@ -23,7 +23,7 @@
 |---|---|---|
 | Mocking strategy | Hand-rolled with function fields | Consistent with M8/M9; no gomock/testify dependency |
 | Mock: FlowReader | mockFlowReader with one func field for each method (GetFlow, AllocateObjects) | Covers all call paths |
-| Mock: ObjectStore | mockObjectStore{generateUploadURL func field} | Covers success + error paths |
+| Fake: storagebackend.URLs | `fakeURLs` (`objectURLFn`, `presignPutFn` func fields, call counters) in a test `storagebackend.Registry` (`internal/service/storage/storage_test.go`) | Covers success + error paths, presigned and unsigned |
 | DB/network | None required | All dependencies injected via interfaces |
 
 ## Error Handling

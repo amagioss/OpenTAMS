@@ -1866,9 +1866,10 @@ paths:
         In `object_ids` mode, the same object_id may be re-requested provided it has not yet
         been registered as a segment.
 
-        Each `put_url` includes a `content-type` field set to the flow's `codec` value. Clients
-        MUST include this exact `Content-Type` header when uploading; uploads with a mismatched
-        Content-Type will be rejected by the object store.
+        Each `put_url` includes a `content-type` field set to the flow's `codec` value, or
+        `application/octet-stream` when the flow has no `codec`. It is the recommended
+        `Content-Type` of the upload. A presigned `put_url` signs only the host, so the object
+        store does not enforce this value.
       operationId: PostFlowStorage
       tags: [MediaStorage]
       parameters:
