@@ -41,23 +41,14 @@ func (h *Handler) HeadService(ctx context.Context, req api.HeadServiceRequestObj
 func (h *Handler) GetStorageBackends(ctx context.Context, req api.GetStorageBackendsRequestObject) (api.GetStorageBackendsResponseObject, error) {
 	id := uuid.NewSHA1(storageBackendNS, []byte(h.cfg.StorageBackendProvider+"/"+h.cfg.ObjectStoreRegion+"/"+h.cfg.ObjectStoreBucket))
 	region := h.cfg.ObjectStoreRegion
-	backend := struct {
-		AvailabilityZone *string                          `json:"availability_zone,omitempty"`
-		DefaultStorage   *bool                            `json:"default_storage,omitempty"`
-		Id               api.Uuid                         `json:"id"`
-		Label            *string                          `json:"label,omitempty"`
-		Provider         string                           `json:"provider"`
-		Region           *string                          `json:"region,omitempty"`
-		StoreProduct     string                           `json:"store_product"`
-		StoreType        api.StorageBackendsListStoreType `json:"store_type"`
-	}{
+	backends := api.StorageBackendsList{{
 		Id:           id.String(),
 		Provider:     h.cfg.StorageBackendProvider,
 		StoreProduct: h.cfg.StorageBackendProduct,
 		StoreType:    api.StorageBackendsListStoreTypeHttpObjectStore,
 		Region:       &region,
-	}
-	return api.GetStorageBackends200JSONResponse(api.StorageBackendsList{backend}), nil
+	}}
+	return api.GetStorageBackends200JSONResponse(backends), nil
 }
 
 func (h *Handler) HeadStorageBackends(ctx context.Context, req api.HeadStorageBackendsRequestObject) (api.HeadStorageBackendsResponseObject, error) {

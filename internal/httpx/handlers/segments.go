@@ -768,6 +768,7 @@ type segGetURL = struct {
 	StorageId        *api.Uuid                        `json:"storage_id,omitempty"`
 	StoreProduct     *string                          `json:"store_product,omitempty"`
 	StoreType        *api.FlowSegmentGetUrlsStoreType `json:"store_type,omitempty"`
+	Tags             *api.Tags                        `json:"tags,omitempty"`
 	Url              string                           `json:"url"`
 }
 

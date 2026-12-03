@@ -55,8 +55,9 @@ func (h *Handler) PostFlowStorage(ctx context.Context, req api.PostFlowStorageRe
 	}
 
 	media := make([]struct {
-		ObjectId string          `json:"object_id"`
-		PutUrl   api.HttpRequest `json:"put_url"`
+		ObjectId  string          `json:"object_id"`
+		Presigned *bool           `json:"presigned,omitempty"`
+		PutUrl    api.HttpRequest `json:"put_url"`
 	}, len(objs))
 	for i, o := range objs {
 		media[i].ObjectId = o.ObjectID
