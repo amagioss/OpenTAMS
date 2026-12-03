@@ -42,6 +42,10 @@ var (
 	gcBucketSeq atomic.Int64
 )
 
+// gcStorageID is the OPENTAMS_OBJECT_STORE_ID of newGCEnv. The test
+// rows use it, because the derived ID depends on the random MinIO port.
+const gcStorageID = "0b6e6c62-8f3a-4c1e-9d2b-6a1f0e3c5d77"
+
 // sharedMinIO starts one MinIO container for the package. TestMain stops it.
 func sharedMinIO(t *testing.T) *objtest.MinIO {
 	t.Helper()
@@ -86,6 +90,7 @@ func newGCEnv(t *testing.T) *gcEnv {
 	t.Setenv("OBJECT_STORE_SECRET_ACCESS_KEY", objtest.SecretKey)
 	t.Setenv("STORAGE_BACKEND_PROVIDER", "s3")
 	t.Setenv("SERVER_PORT", strconv.Itoa(freePort(t)))
+	t.Setenv("OPENTAMS_OBJECT_STORE_ID", gcStorageID)
 
 	cfg, err := config.Load()
 	require.NoError(t, err, "config.Load")
@@ -223,7 +228,7 @@ func statusOf(url string) int {
 // The test goes through the cobra command, so it also covers RunE.
 func Test_TC_GC_120_OnceExitsZeroAndDeletesAReleasedObject(t *testing.T) {
 	e := newGCEnv(t)
-	e.exec(t, `INSERT INTO objects (id, ref_count, storage_id) VALUES ('r1', 0, 'default')`)
+	e.exec(t, `INSERT INTO objects (id, ref_count, storage_id) VALUES ('r1', 0, $1)`, gcStorageID)
 	e.putKey(t, "r1")
 
 	root := newRootCmd()
@@ -238,7 +243,7 @@ func Test_TC_GC_120_OnceExitsZeroAndDeletesAReleasedObject(t *testing.T) {
 func Test_TC_GC_121_OnceExitsOneAfterABatchError(t *testing.T) {
 	e := newGCEnv(t)
 	e.cfg.ObjectStoreEndpoint = fmt.Sprintf("http://127.0.0.1:%d", freePort(t))
-	e.exec(t, `INSERT INTO objects (id, ref_count, storage_id) VALUES ('r1', 0, 'default')`)
+	e.exec(t, `INSERT INTO objects (id, ref_count, storage_id) VALUES ('r1', 0, $1)`, gcStorageID)
 	log, logs := observedLogger()
 
 	code := runGC(context.Background(), e.cfg, log, true, make(chan struct{}))
@@ -280,7 +285,7 @@ func Test_TC_GC_122_OnceOpensNoListener(t *testing.T) {
 
 	e := newGCEnv(t)
 	e.cfg.ObjectStoreEndpoint = "http://" + hang.Addr().String()
-	e.exec(t, `INSERT INTO objects (id, ref_count, storage_id) VALUES ('r1', 0, 'default')`)
+	e.exec(t, `INSERT INTO objects (id, ref_count, storage_id) VALUES ('r1', 0, $1)`, gcStorageID)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

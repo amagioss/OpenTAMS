@@ -104,7 +104,12 @@ func serve(ctx context.Context) error {
 		return err
 	}
 
-	srv, idmStore, err := newAPIServer(cfg, log, reg, pool, obj)
+	backends, err := openBackends(cfg, obj, log)
+	if err != nil {
+		return err
+	}
+
+	srv, idmStore, err := newAPIServer(cfg, log, reg, pool, obj, backends)
 	if err != nil {
 		return err
 	}
@@ -141,8 +146,8 @@ func serve(ctx context.Context) error {
 	return runServer(ctx, srv, cfg.ServerGracefulShutdownPeriod, sigCh)
 }
 
-// newAPIServer wires the TAMS API on pool and obj.
-func newAPIServer(cfg *config.Config, log *zap.Logger, reg *metrics.Registry, pool *pgxpool.Pool, obj *objectstore.S3Store) (*server.Server, *idempotency.PostgresStore, error) {
+// newAPIServer wires the TAMS API on pool, obj, and backends.
+func newAPIServer(cfg *config.Config, log *zap.Logger, reg *metrics.Registry, pool *pgxpool.Pool, obj *objectstore.S3Store, backends *storagebackend.Registry) (*server.Server, *idempotency.PostgresStore, error) {
 	ms := metastore.New(pool)
 	idmStore := idempotency.NewStore(pool)
 
@@ -155,21 +160,14 @@ func newAPIServer(cfg *config.Config, log *zap.Logger, reg *metrics.Registry, po
 	}
 
 	flowSvc := flow.New(ms, log, svcMetrics)
-	// ControlledStorageID is the deployment-wide controlled-storage
-	// backend id (BR-META-07 / D-24), from OPENTAMS_OBJECT_STORE_ID.
+	// ControlledStorageID is the effective ID of the default backend
+	// (BR-META-07, BR-SB-01, BR-SB-06).
 	segSvc := segment.New(segment.Deps{
 		Meta:                ms,
 		Logger:              log,
 		Metrics:             svcMetrics,
-		ControlledStorageID: cfg.ObjectStoreID,
+		ControlledStorageID: backends.Default().ID,
 	})
-	backends, err := storagebackend.FromConfig(cfg, obj)
-	if err != nil {
-		log.Error("failed to build storage backend registry", zap.Error(err),
-			zap.Bool("retry_safe", false),
-			zap.String("check", "OBJECT_STORE_* variables"))
-		return nil, nil, fmt.Errorf("storage backends: %w", err)
-	}
 	storSvc := storage.New(ms, backends, svcMetrics, cfg.ObjectStorePresignExpiry)
 
 	checker, err := health.New(health.Options{DB: ms, Object: obj})

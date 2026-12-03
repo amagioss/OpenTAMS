@@ -56,8 +56,10 @@ Settings:
   GC_POLL_INTERVAL          time between two cycles of a sweep (default 15m)
   GC_BATCH_SIZE             rows in one batch, 1 to 1000 (default 1000)
   GC_ALLOCATION_GRACE       time after expires_at before sweep 2 deletes (default 5m)
-  OPENTAMS_OBJECT_STORE_ID  storage ID of this object store; must equal the
-                            value of 'opentams serve' (default "default")
+  OPENTAMS_OBJECT_STORE_ID  optional storage ID: a lowercase UUID. If it is not
+                            set, the ID is derived from OBJECT_STORE_ENDPOINT and
+                            OBJECT_STORE_BUCKET. 'opentams serve' must get the
+                            same values.
 
 The database (DB_*) and object-store (OBJECT_STORE_*, STORAGE_BACKEND_PROVIDER)
 settings are the same as for 'opentams serve'.`,
@@ -126,6 +128,10 @@ func runGC(ctx context.Context, cfg *config.Config, log *zap.Logger, once bool, 
 	if err != nil {
 		return 1
 	}
+	backends, err := openBackends(cfg, obj, log)
+	if err != nil {
+		return 1
+	}
 
 	ms := metastore.New(pool)
 	if _, err := ms.VerifySchema(ctx); err != nil {
@@ -144,7 +150,7 @@ func runGC(ctx context.Context, cfg *config.Config, log *zap.Logger, once bool, 
 		PollInterval:    cfg.GCPollInterval,
 		BatchSize:       cfg.GCBatchSize,
 		AllocationGrace: cfg.GCAllocationGrace,
-		StorageID:       cfg.ObjectStoreID,
+		StorageID:       backends.Default().ID,
 	}, m, log)
 	if err != nil {
 		log.Error("invalid gc configuration", zap.Error(err))

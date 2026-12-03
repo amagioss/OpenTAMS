@@ -39,7 +39,8 @@ func TestRootCmd_HelpMentionsSubcommands(t *testing.T) {
 }
 
 // TC-GC-123: gc --help names --once and the GC settings, and drops the
-// pre-M16 wording.
+// pre-M16 wording. The OPENTAMS_OBJECT_STORE_ID entry is the text of
+// interface spec section 5 (BR-SB-01).
 func Test_TC_GC_123_HelpText(t *testing.T) {
 	root := newRootCmd()
 	buf := &bytes.Buffer{}
@@ -58,9 +59,15 @@ func Test_TC_GC_123_HelpText(t *testing.T) {
 	} {
 		assert.Contains(t, help, want)
 	}
-	for _, unwanted := range []string{"CronJob", "sidecar", "flow delete requests"} {
+	for _, unwanted := range []string{"CronJob", "sidecar", "flow delete requests", `(default "default")`} {
 		assert.NotContains(t, help, unwanted)
 	}
+	assert.Contains(t, help, `
+  OPENTAMS_OBJECT_STORE_ID  optional storage ID: a lowercase UUID. If it is not
+                            set, the ID is derived from OBJECT_STORE_ENDPOINT and
+                            OBJECT_STORE_BUCKET. 'opentams serve' must get the
+                            same values.
+`)
 }
 
 // TC-GC-124: gc --once with GC_BATCH_SIZE=0 fails before any connection,
