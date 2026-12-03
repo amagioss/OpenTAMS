@@ -30,8 +30,8 @@ type FlowReader interface {
 // validator before reaching this package; the check in AllocateStorage
 // is a second line for callers that bypass the HTTP layer.
 //
-// Both modes cost a presigned-URL signature and an allocation row per
-// object, so the two share one bound rather than each having its own.
+// Both modes cost an allocation row per object, and a signature per
+// object when the request is presigned, so the two share one bound.
 const MaxAllocate = 100
 
 // AllocateRequest is the storage-allocation request body. Limit is
@@ -49,8 +49,9 @@ type AllocateRequest struct {
 }
 
 // MediaObject is the storage-allocation response item: an object ID,
-// the PUT URL the client should upload to, and the Content-Type the
-// upload must carry. Presigned tells whether PutURL carries a signature.
+// the PUT URL the client should upload to, and the recommended
+// Content-Type of the upload. Presigned tells whether PutURL carries a
+// signature.
 type MediaObject struct {
 	ObjectID    string
 	PutURL      string
