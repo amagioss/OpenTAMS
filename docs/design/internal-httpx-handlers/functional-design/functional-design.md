@@ -6,11 +6,11 @@
 
 | Group | Operations | Services/Stores |
 |---|---|---|
-| Root + Service info | 6 (HeadRoot, GetRoot, HeadService, GetService, HeadStorageBackends, GetStorageBackends) | `*config.Config` |
+| Root + Service info | 6 (HeadRoot, GetRoot, HeadService, GetService, HeadStorageBackends, GetStorageBackends) | `*config.Config`, `*storagebackend.Registry` (through `storageBackendList`) |
 | Sources | 18 (List, Get, tags/description/label CRUD + HEAD variants) | `metastore.SourceStore` |
 | Flows CRUD | 4 (HeadFlows, GetFlows, HeadFlow, GetFlow, PutFlow, DeleteFlow) | `flow.FlowService` |
 | Flow sub-resources | 26 (tags, description, label, read_only, flow_collection, max_bit_rate, avg_bit_rate — each HEAD+GET+PUT+DELETE) | `flow.FlowService` |
-| Segments | 6 (HeadFlowSegments, GetFlowSegments, PostFlowSegments, DeleteFlowSegments) | `segment.Service`, `idempotency.Store`, `objectstore.Store` |
+| Segments | 6 (HeadFlowSegments, GetFlowSegments, PostFlowSegments, DeleteFlowSegments) | `segment.Service`, `idempotency.Store`, `*storagebackend.Registry` |
 | Storage | 1 (PostFlowStorage) | `storage.StorageService` |
 | Flow delete requests | 4 (HeadFlowDeleteRequests, GetFlowDeleteRequests, HeadFlowDeleteRequest, GetFlowDeleteRequest) | stub — Phase 1 always 204 sync |
 
@@ -26,14 +26,21 @@ type Handler struct {
     storage     storage.StorageService
     idempotency idempotencyStore
     health      health.Checker
-    objects     objectstore.Store
+    backends    *storagebackend.Registry
+
+    views              map[string]backendView
+    storageBackendList api.StorageBackendsList
 }
 ```
 
 `idempotencyStore` is a handler-local interface rather than `idempotency.Store`, so
-the segments tests can substitute a fake without a database. `objects` is present
-for one reason only — synthesising `get_urls` on the read path (see below); no
-handler writes to the object store.
+the segments tests can substitute a fake without a database.
+
+`backends` gives the URLs of each storage backend. The read path uses it to
+make the controlled `get_urls` (see below). No handler writes to the object store.
+`New` computes `views` and `storageBackendList` one time from `backends`.
+`views` holds the shared field values of the controlled `get_urls` entries for
+each backend. `GetStorageBackends` returns `storageBackendList` without a change.
 
 No SourceService needed — SourceStore already has all operations. No business logic beyond CRUD for sources.
 

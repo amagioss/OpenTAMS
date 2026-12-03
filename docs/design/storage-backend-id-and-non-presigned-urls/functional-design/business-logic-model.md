@@ -410,7 +410,7 @@ type backendView struct {
 	region       *string
 	storeProduct *string
 	storeType    *api.FlowSegmentGetUrlsStoreType
-	tags         *api.Tags // from Backend.Tags; see the loop that follows
+	tags         *api.Tags // conversion.TagsFromStrings(Backend.Tags)
 }
 
 // fields of Handler

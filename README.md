@@ -211,8 +211,7 @@ tamsctl segment register --flow-id "$FLOW_ID" --object-id "$OBJECT_ID" --timeran
 
 # 5. Read it back by time-range. Each segment carries its get_urls (download
 #    URLs: one presigned, one unsigned) by default; add --presigned to keep
-#    only presigned ones, or --all
-#    to follow pagination across many segments.
+#    only presigned ones, or --all to follow pagination across many segments.
 tamsctl segment get --flow-id "$FLOW_ID" --timerange "[0:0_10:0)"
 ```
 

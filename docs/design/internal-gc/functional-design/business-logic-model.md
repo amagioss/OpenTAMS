@@ -213,7 +213,7 @@ Invariant of `objects` and `allocations`: `deleting = true` if and only if `clai
 
 The interface `storage.FlowReader` changes: remove `IsObjectRegistered`, add `AllocateObjects`. Remove `metastore.IsObjectRegistered` if no other code calls it.
 
-The storage service needs the configured storage ID and the presign time. The constructor (`internal/service/storage/storage.go:81`) becomes `New(store FlowReader, obj ObjectStore, m *service.AppServiceMetrics, storageID string, allocTTL time.Duration) StorageService`. `serve.go` (`cmd/opentams/serve.go:178`) passes `cfg.ObjectStoreID` (section 11) and `cfg.ObjectStorePresignExpiry`.
+The storage service needs the configured storage ID and the presign time. The constructor (`internal/service/storage/storage.go:81`) becomes `New(store FlowReader, obj ObjectStore, m *service.AppServiceMetrics, storageID string, allocTTL time.Duration) StorageService`. `serve.go` (`cmd/opentams/serve.go:178`) passes `cfg.ObjectStoreID` (section 11) and `cfg.ObjectStorePresignExpiry`. ADR-0042 replaced this constructor with `New(store FlowReader, backends *storagebackend.Registry, m *service.AppServiceMetrics, allocTTL time.Duration) StorageService`. The registry gives the storage ID of each backend.
 
 ### 4.2 Store method (`internal/metastore/allocations.go`)
 

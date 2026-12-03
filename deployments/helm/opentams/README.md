@@ -68,8 +68,9 @@ extraEnv:
 `OPENTAMS_OBJECT_STORE_ID` override gives the same value to both, as the GC
 requires. The override must be a lowercase UUID of version 1 to 5. Another
 value stops the migrate hook, `serve`, and `gc` at startup. If you do not set
-it, the ID is derived from `objectStore.endpoint` and `objectStore.bucket`. A
-change of the endpoint, the bucket, or the override gives a new storage ID. See
+it, the ID is derived from `objectStore.endpoint` and `objectStore.bucket`. If
+the override is not set, a change of the endpoint or the bucket gives a new
+storage ID. A change of the override also gives a new storage ID. See
 [runbook R8](../../../docs/runbooks/gc.md#r8-change-the-storage-backend-identity).
 The `GC_*` variables are first-class values (see
 [Garbage collection](#garbage-collection)).

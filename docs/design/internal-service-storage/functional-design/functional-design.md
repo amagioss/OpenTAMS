@@ -177,6 +177,10 @@ Same pattern as M8 (flow) and M9 (segment). `New()` accepts `*service.AppService
   - object_ids mode: `ErrObjectExists`, `ErrObjectDeleting`, `ErrObjectWrongFlow` → the matching `apperror` code, with the ID in the detail
   - object_ids mode: URL generation error
   - `AllocateObjects` other error → 500
+  - absent `storage_id`: the default backend, and its ID in `AllocateParams.StorageID`
+  - unknown `storage_id` → `unknown-storage-id` (400), no URL call, no `AllocateObjects` call
+  - `presigned = false`: `ObjectURL` of the backend, no presign call
+  - object_ids mode: `ErrObjectWrongStorage` → `object-wrong-storage`, with the ID in the detail
   - observe() nil error path (success cases)
   - observe() AppError path (apperror propagation)
   - observe() non-AppError path (internal error from URL generation)

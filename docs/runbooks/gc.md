@@ -93,7 +93,10 @@ HAVING o.ref_count <> count(s.id);
 
 2. Find the effective ID of the GC and of the API. Read the `storage_id` field of the INFO line `storage backend` in the log of each process. Or run `tamsctl service storage-backends` and read `id`.
 3. If the GC and the API show different IDs, they have different values of `OBJECT_STORE_ENDPOINT`, `OBJECT_STORE_BUCKET`, or `OPENTAMS_OBJECT_STORE_ID`. Give both the same values. Then restart the pods that you changed.
-4. If both show the same ID, and the rows have a different ID, the identity changed after the rows were written. Go to R8, step 1 (decide if the bytes moved). To keep the old ID, set the old values again on both.
+4. If both show the same ID, and the rows have a different ID, the identity changed after the server wrote the rows. Do one of these:
+   - If the old ID is a UUID, you can keep it. Set `OPENTAMS_OBJECT_STORE_ID=<old-id>` on both. Then restart the pods.
+   - If the old ID is `default`, you cannot keep it, because `OPENTAMS_OBJECT_STORE_ID` must be a UUID. Go to [R8](#r8-change-the-storage-backend-identity), step 1 (decide if the bytes moved).
+   - To use the new ID, go to [R8](#r8-change-the-storage-backend-identity), step 1.
 
 **Recovery verification.** The gauge is 0 after the next cycle.
 
@@ -139,19 +142,20 @@ HAVING o.ref_count <> count(s.id);
 
 ## R8. Change the storage backend identity
 
-**Symptoms.** Planned maintenance. A change of `OBJECT_STORE_ENDPOINT`, `OBJECT_STORE_BUCKET`, or `OPENTAMS_OBJECT_STORE_ID` gives a new storage ID ([ADR-0042](../adr/0042-non-presigned-storage-urls-and-storage-backend-identity.md)). This procedure also applies to the upgrade from a version that had the ID `default`. R5 sends you here when the stored IDs differ from the effective ID.
+**Symptoms.** Planned maintenance. If `OPENTAMS_OBJECT_STORE_ID` is not set, a change of `OBJECT_STORE_ENDPOINT` or `OBJECT_STORE_BUCKET` gives a new storage ID. A change of `OPENTAMS_OBJECT_STORE_ID` also gives a new storage ID ([ADR-0042](../adr/0042-non-presigned-storage-urls-and-storage-backend-identity.md)). This procedure also applies to the upgrade from a version that had the ID `default`. R5 sends you here when the stored IDs differ from the effective ID.
 
 **Dashboard view.** `max by (sweep) (opentams_gc_backlog{state="unknown_storage"})`.
 
 **Investigation steps (procedure).**
 1. Decide if the bytes moved.
    - If the bytes stayed in place (for example a new host name for the same store), or you copied them to the new store, go to step 2.
-   - If the bytes did not move (a new, empty bucket), do not run the SQL. The old rows belong to a store that the server no longer uses. The GC skips them, and their bytes stay in the old bucket.
+   - If the bytes did not move (a new, empty bucket), do not run the SQL. The old rows belong to a store that the server no longer uses. The GC skips them, and their bytes stay in the old bucket. A re-request of an open allocation with the old ID gets 400 `object-wrong-storage`. Deploy the new values to `serve` and `gc`, then go to step 9.
+   - If `OPENTAMS_OBJECT_STORE_ID` is set, a move to a new, empty bucket does not change the ID. Then the GC does not skip the old rows. It sends their deletes to the new bucket and removes the rows, but their bytes stay in the old bucket. Change `OPENTAMS_OBJECT_STORE_ID` together with the bucket, or do not move.
 
    CAUTION: Do not move to a new, empty bucket while old media must stay readable. The read path uses only the default backend. After the move, old controlled segments get URLs in the new bucket, and the store returns 403 or 404 for them. They stay unreadable until you copy their bytes to the new bucket.
 2. Stop the GC (R6).
 3. Find the new ID. Start the new `serve` in a test environment with the production values, and read the `storage_id` of the INFO line `storage backend`. Or compute it with the rule in ADR-0042.
-4. Set `<old-id>` and `<new-id>`. `<old-id>` is `default`, or the earlier value of `OPENTAMS_OBJECT_STORE_ID`. Run this SQL in one transaction:
+4. Set `<old-id>` and `<new-id>`. `<old-id>` is the `storage_id` that the rows have now. For the upgrade from a version before ADR-0042, it is `default`. Else it is the `storage_id` of the INFO line `storage backend` of the old `serve`. Record it before step 5. The query of R5, step 1 shows the stored values. Run this SQL in one transaction:
 
    ```sql
    BEGIN;
@@ -169,7 +173,7 @@ HAVING o.ref_count <> count(s.id);
           (SELECT count(*) FROM allocations WHERE storage_id = '<old-id>') AS allocations;
    ```
 
-8. Start the GC again with the previous replica count.
+8. Start the GC again with the new values and the previous replica count.
 9. Make sure that the INFO lines `storage backend` of `serve` and of `gc` show the same `storage_id`.
 
 To roll back, use the same steps with `<old-id>` and `<new-id>` exchanged in the SQL.

@@ -411,7 +411,7 @@ If the operator does not run the SQL:
 
 ### BR-SB-52: Later identity changes
 
-A later change of `OBJECT_STORE_ENDPOINT`, `OBJECT_STORE_BUCKET`, or `OPENTAMS_OBJECT_STORE_ID` gives a new ID. Runbook R8 gives the procedure:
+If `OPENTAMS_OBJECT_STORE_ID` is not set, a later change of `OBJECT_STORE_ENDPOINT` or `OBJECT_STORE_BUCKET` gives a new ID. A change of `OPENTAMS_OBJECT_STORE_ID` also gives a new ID. If `OPENTAMS_OBJECT_STORE_ID` is set, a move to a new, empty bucket keeps the ID. Then the GC does not skip the old rows. It sends their deletes to the new bucket and removes the rows. The bytes stay in the old bucket. Runbook R8 gives the procedure:
 
 | The bytes | Action |
 |---|---|

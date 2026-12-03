@@ -89,17 +89,17 @@ An absent `storage_id` in the request means the default backend (the strict read
 
 ### Upgrade and identity changes
 
-No migration file changes the rows. The operator rewrites `storage_id` with SQL, before and after the rollout, while the GC is stopped (BR-SB-50). The runbook `docs/runbooks/gc.md` has the procedure (R6, R8). A later change of the endpoint, the bucket, or the override gives a new ID (BR-SB-52). If the operator does not rewrite the rows, reads continue, the GC skips the rows with the old ID, and their bytes stay in the bucket. The gauge `opentams_gc_backlog{state="unknown_storage"}` counts such rows after they are released or expired.
+No migration file changes the rows. The operator rewrites `storage_id` with SQL, before and after the rollout, while the GC is stopped (BR-SB-50). The runbook `docs/runbooks/gc.md` has the procedure (R6, R8). If the override is not set, a later change of the endpoint or the bucket gives a new ID. A change of the override also gives a new ID (BR-SB-52). If the operator does not rewrite the rows, reads continue, the GC skips the rows with the old ID, and their bytes stay in the bucket. The gauge `opentams_gc_backlog{state="unknown_storage"}` counts such rows after they are released or expired.
 
 ### Consequences
 
 * Good, because one ID names the backend in the rows, in `get_urls`, in `/service/storage-backends`, and in the GC.
 * Good, because an SDK client has the bucket, the endpoint, and the key rule, and does not parse a URL.
 * Good, because a client that uses presigned URLs has no change, except for the breaks that follow.
-* Good, because the unsigned URL needs no signature, so a signature error cannot remove a controlled entry.
+* Good, because the unsigned URL needs no signature, so a signature error cannot remove the unsigned entry.
 * Bad, because the `id` of `/service/storage-backends` changes one time. A client that stores it must update it.
 * Bad, because the ID is not the same for two host names of one store (for example `minio` and `minio.media.svc.cluster.local`). The operator must give `serve` and `gc` the same value.
-* Bad, because the upgrade needs a manual SQL step for existing rows. The release notes give it.
+* Bad, because the upgrade needs a manual SQL step for existing rows. Runbook R8 gives it. The release notes must name it (BR-SB-50, BR-SB-53).
 * Bad, because a move to a new, empty bucket makes old controlled segments unreadable until the operator copies their bytes. The runbook R8 has a CAUTION for this case.
 * Bad, because these changes are breaking: no `s3://` entry, the presigned entry first, `storage_id` on `POST /flows/{flowId}/storage` selects a backend (an unknown value gives 400 `unknown-storage-id`), an empty `accept_storage_ids` gives 400, `OPENTAMS_OBJECT_STORE_ID` must be a UUID and has no default, and `OBJECT_STORE_ENDPOINT` must have no path, query, fragment, or user information. The clients that these changes affect are in our control. The release notes must name each change (BR-SB-53).
 

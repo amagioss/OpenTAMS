@@ -44,18 +44,7 @@ When `config.ObjectStoreEndpoint != ""`, the S3 client is configured with `s3.Wi
 The object key stored in S3 is the `objectID` string as-is (no prefix, no transformation). The bucket is fixed at construction time from `config.ObjectStoreBucket`.
 
 ## BR-OBJ-09: Content-Type on upload URLs
-`PresignPutURL` accepts a `contentType string` parameter (the flow's `codec` value, or `application/octet-stream`). It passes the value to the signer as the Content-Type of the `PutObject` request. The AWS SDK signs only the host (`X-Amz-SignedHeaders=host`), so the Content-Type is not part of the signature, and the store does not reject an upload with a different Content-Type. The HTTP handler returns the value in `put_url.content-type` as the recommended Content-Type (REQ-BEH-25, REQ-BEH-25b).
-
-## BR-OBJ-12: URL methods
-The URL methods of `Store` are:
-
-- `PresignPutURL(ctx, objectID, contentType)` returns a presigned PUT URL (BR-OBJ-09).
-- `PresignGetURL(ctx, objectID)` returns a presigned GET URL.
-- `ObjectURL(objectID)` returns the unsigned URL of the object: the bucket URL, `/`, and the escaped `objectID`. It makes no signature and no network call, and it cannot fail (BR-SB-30 to BR-SB-32).
-
-`NewS3Store` resolves the bucket URL one time, with the endpoint resolver of the SDK. If the resolution fails, `NewS3Store` returns an error. `EndpointFromSDK()` reports true when `OBJECT_STORE_ENDPOINT` is empty and an AWS SDK setting supplied the endpoint. Then `serve` and `gc` write a WARN at startup (BR-SB-09). The presigned and the unsigned URL of one object are equal without the query string (BR-SB-31).
-
-The BR-SB rules are in [storage backend ID and non-presigned URLs](../../storage-backend-id-and-non-presigned-urls/functional-design/business-rules.md).
+`PresignPutURL` accepts a `contentType string` parameter (the flow's `codec` value, or `application/octet-stream`). It passes the value to the signer as the Content-Type of the `PutObject` request. The AWS SDK signs only the host (`X-Amz-SignedHeaders=host`). Thus the Content-Type is not part of the signature. The store does not reject an upload with a different Content-Type. The HTTP handler returns the value in `put_url.content-type` as the recommended Content-Type (REQ-BEH-25, REQ-BEH-25b).
 
 ## BR-OBJ-10: Failures are classified into sentinels at the backend boundary
 
@@ -74,3 +63,14 @@ Nothing on a user-visible request path deletes bytes. `DELETE /flows/{flowId}/se
 Two reasons the request path cannot do this. A remote object-store round trip inside a request that has already committed its transaction cannot be rolled back if it fails, so a partial delete would leave metadata and bytes disagreeing with no record of it. And a large delete would put thousands of object-store calls on a latency-bound request.
 
 The `internal/gc` worker (`opentams gc`) performs the sweeps. See the [GC design](../../internal-gc/README.md) and [`docs/conformance.md`](../../../conformance.md).
+
+## BR-OBJ-12: URL methods
+The URL methods of `Store` are:
+
+- `PresignPutURL(ctx, objectID, contentType)` returns a presigned PUT URL (BR-OBJ-09).
+- `PresignGetURL(ctx, objectID)` returns a presigned GET URL.
+- `ObjectURL(objectID)` returns the unsigned URL of the object: the bucket URL, `/`, and the escaped `objectID`. It makes no signature and no network call, and it cannot fail (BR-SB-30 to BR-SB-32).
+
+`NewS3Store` resolves the bucket URL one time, with the endpoint resolver of the SDK. If the resolution fails, `NewS3Store` returns an error. `EndpointFromSDK()` reports true when `OBJECT_STORE_ENDPOINT` is empty and an AWS SDK setting supplied the endpoint. Then `serve` and `gc` write a WARN at startup (BR-SB-09). The presigned and the unsigned URL of one object are equal without the query string (BR-SB-31).
+
+The BR-SB rules are in [storage backend ID and non-presigned URLs](../../storage-backend-id-and-non-presigned-urls/functional-design/business-rules.md).
