@@ -13,6 +13,7 @@ import (
 	"github.com/amagioss/opentams/internal/metastore"
 	"github.com/amagioss/opentams/internal/service"
 	"github.com/amagioss/opentams/internal/service/storage"
+	"github.com/amagioss/opentams/internal/storagebackend"
 )
 
 type mockFlowReader struct {
@@ -33,28 +34,56 @@ func (m *mockFlowReader) AllocateObjects(ctx context.Context, p metastore.Alloca
 	return m.allocateObjectsFn(ctx, p)
 }
 
-type mockObjectStore struct {
-	generateUploadURLFn func(context.Context, string, string) (string, error)
+const (
+	testStorageID = "a6259891-1a49-5ba3-9e0e-4cd9557924ba"
+	otherStorage  = "0b6e6c62-8f3a-4c1e-9d2b-6a1f0e3c5d77"
+	testAllocTTL  = time.Hour
+)
+
+type fakeURLs struct {
+	objectURLFn  func(string) string
+	presignPutFn func(context.Context, string, string) (string, error)
+
+	objectURLCalls  int
+	presignPutCalls []string
+	presignGetCalls int
 }
 
-func (m *mockObjectStore) GenerateUploadURL(ctx context.Context, objectID, contentType string) (string, error) {
-	return m.generateUploadURLFn(ctx, objectID, contentType)
+func (f *fakeURLs) ObjectURL(objectID string) string {
+	f.objectURLCalls++
+	if f.objectURLFn == nil {
+		return "https://s3.example.com/" + objectID
+	}
+	return f.objectURLFn(objectID)
 }
 
-func newSvc(t *testing.T, store storage.FlowReader, obj storage.ObjectStore) storage.StorageService {
+func (f *fakeURLs) PresignGetURL(context.Context, string) (string, error) {
+	f.presignGetCalls++
+	return "", nil
+}
+
+func (f *fakeURLs) PresignPutURL(ctx context.Context, objectID, contentType string) (string, error) {
+	f.presignPutCalls = append(f.presignPutCalls, contentType)
+	return f.presignPutFn(ctx, objectID, contentType)
+}
+
+func newSvc(t *testing.T, store storage.FlowReader, urls storagebackend.URLs) storage.StorageService {
 	t.Helper()
-	reg := prometheus.NewRegistry()
-	m, err := service.NewAppServiceMetrics(reg)
+	backends, err := storagebackend.NewRegistry(&storagebackend.Backend{ID: testStorageID, URLs: urls})
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	return newSvcWithRegistry(t, store, backends)
+}
+
+func newSvcWithRegistry(t *testing.T, store storage.FlowReader, backends *storagebackend.Registry) storage.StorageService {
+	t.Helper()
+	m, err := service.NewAppServiceMetrics(prometheus.NewRegistry())
 	if err != nil {
 		t.Fatalf("NewAppServiceMetrics: %v", err)
 	}
-	return storage.New(store, obj, m, testStorageID, testAllocTTL)
+	return storage.New(store, backends, m, testAllocTTL)
 }
-
-const (
-	testStorageID = "default"
-	testAllocTTL  = time.Hour
-)
 
 func okFlow(codec *string) *metastore.Flow {
 	return &metastore.Flow{ID: uuid.New(), Codec: codec}
@@ -72,8 +101,8 @@ func TestAllocateStorage_GetFlowError(t *testing.T) {
 			return nil, storeErr
 		},
 	}
-	svc := newSvc(t, store, &mockObjectStore{})
-	_, err := svc.AllocateStorage(context.Background(), uuid.New(), storage.AllocateRequest{Limit: intPtr(1)})
+	svc := newSvc(t, store, &fakeURLs{})
+	_, err := svc.AllocateStorage(context.Background(), uuid.New(), storage.AllocateRequest{Limit: intPtr(1), Presigned: true})
 	if !errors.Is(err, storeErr) {
 		t.Errorf("expected storeErr, got %v", err)
 	}
@@ -86,8 +115,8 @@ func TestAllocateStorage_ReadOnly(t *testing.T) {
 			return &metastore.Flow{ReadOnly: true}, nil
 		},
 	}
-	svc := newSvc(t, store, &mockObjectStore{})
-	_, err := svc.AllocateStorage(context.Background(), uuid.New(), storage.AllocateRequest{Limit: intPtr(1)})
+	svc := newSvc(t, store, &fakeURLs{})
+	_, err := svc.AllocateStorage(context.Background(), uuid.New(), storage.AllocateRequest{Limit: intPtr(1), Presigned: true})
 	var ae *apperror.AppError
 	if !errors.As(err, &ae) || ae.Code != apperror.ErrReadOnly {
 		t.Errorf("expected ErrReadOnly, got %v", err)
@@ -101,16 +130,16 @@ func TestAllocateStorage_LimitMode_NilCodec(t *testing.T) {
 			return okFlow(nil), nil
 		},
 	}
-	obj := &mockObjectStore{generateUploadURLFn: okUploadURL}
+	obj := &fakeURLs{presignPutFn: okUploadURL}
 	svc := newSvc(t, store, obj)
-	result, err := svc.AllocateStorage(context.Background(), uuid.New(), storage.AllocateRequest{Limit: intPtr(2)})
+	result, err := svc.AllocateStorage(context.Background(), uuid.New(), storage.AllocateRequest{Limit: intPtr(2), Presigned: true})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(result) != 2 {
-		t.Fatalf("expected 2 objects, got %d", len(result))
+	if len(result.Objects) != 2 {
+		t.Fatalf("expected 2 objects, got %d", len(result.Objects))
 	}
-	for _, mo := range result {
+	for _, mo := range result.Objects {
 		if mo.ContentType != "application/octet-stream" {
 			t.Errorf("expected application/octet-stream, got %q", mo.ContentType)
 		}
@@ -131,18 +160,18 @@ func TestAllocateStorage_LimitMode_WithCodec(t *testing.T) {
 			return okFlow(&codec), nil
 		},
 	}
-	obj := &mockObjectStore{generateUploadURLFn: okUploadURL}
+	obj := &fakeURLs{presignPutFn: okUploadURL}
 	svc := newSvc(t, store, obj)
-	result, err := svc.AllocateStorage(context.Background(), uuid.New(), storage.AllocateRequest{Limit: intPtr(1)})
+	result, err := svc.AllocateStorage(context.Background(), uuid.New(), storage.AllocateRequest{Limit: intPtr(1), Presigned: true})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(result) != 1 || result[0].ContentType != codec {
+	if len(result.Objects) != 1 || result.Objects[0].ContentType != codec {
 		t.Errorf("expected ContentType %q, got %v", codec, result)
 	}
 }
 
-// TC-SVC-STG-05: limit mode, GenerateUploadURL error — propagated immediately.
+// TC-SVC-STG-05: limit mode, PresignPutURL error — propagated immediately.
 func TestAllocateStorage_LimitMode_URLError(t *testing.T) {
 	urlErr := errors.New("presign failed")
 	store := &mockFlowReader{
@@ -150,13 +179,13 @@ func TestAllocateStorage_LimitMode_URLError(t *testing.T) {
 			return okFlow(nil), nil
 		},
 	}
-	obj := &mockObjectStore{
-		generateUploadURLFn: func(_ context.Context, _, _ string) (string, error) {
+	obj := &fakeURLs{
+		presignPutFn: func(_ context.Context, _, _ string) (string, error) {
 			return "", urlErr
 		},
 	}
 	svc := newSvc(t, store, obj)
-	_, err := svc.AllocateStorage(context.Background(), uuid.New(), storage.AllocateRequest{Limit: intPtr(1)})
+	_, err := svc.AllocateStorage(context.Background(), uuid.New(), storage.AllocateRequest{Limit: intPtr(1), Presigned: true})
 	if !errors.Is(err, urlErr) {
 		t.Errorf("expected urlErr, got %v", err)
 	}
@@ -173,9 +202,10 @@ func TestAllocateStorage_ObjectIDsMode_AllocateError(t *testing.T) {
 			return storeErr
 		},
 	}
-	svc := newSvc(t, store, &mockObjectStore{generateUploadURLFn: okUploadURL})
+	svc := newSvc(t, store, &fakeURLs{presignPutFn: okUploadURL})
 	_, err := svc.AllocateStorage(context.Background(), uuid.New(), storage.AllocateRequest{
 		ObjectIDs: []string{"obj-1"},
+		Presigned: true,
 	})
 	if !errors.Is(err, storeErr) {
 		t.Errorf("expected storeErr, got %v", err)
@@ -190,17 +220,17 @@ func TestAllocateStorage_ObjectIDsMode_Success(t *testing.T) {
 			return okFlow(&codec), nil
 		},
 	}
-	obj := &mockObjectStore{generateUploadURLFn: okUploadURL}
+	obj := &fakeURLs{presignPutFn: okUploadURL}
 	svc := newSvc(t, store, obj)
 	ids := []string{"obj-1", "obj-2"}
-	result, err := svc.AllocateStorage(context.Background(), uuid.New(), storage.AllocateRequest{ObjectIDs: ids})
+	result, err := svc.AllocateStorage(context.Background(), uuid.New(), storage.AllocateRequest{ObjectIDs: ids, Presigned: true})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(result) != 2 {
-		t.Fatalf("expected 2 objects, got %d", len(result))
+	if len(result.Objects) != 2 {
+		t.Fatalf("expected 2 objects, got %d", len(result.Objects))
 	}
-	for i, mo := range result {
+	for i, mo := range result.Objects {
 		if mo.ObjectID != ids[i] {
 			t.Errorf("item %d: expected ObjectID %q, got %q", i, ids[i], mo.ObjectID)
 		}
@@ -210,7 +240,7 @@ func TestAllocateStorage_ObjectIDsMode_Success(t *testing.T) {
 	}
 }
 
-// TC-SVC-STG-09: object_ids mode, GenerateUploadURL error — propagated immediately.
+// TC-SVC-STG-09: object_ids mode, PresignPutURL error — propagated immediately.
 func TestAllocateStorage_ObjectIDsMode_URLError(t *testing.T) {
 	urlErr := errors.New("presign failed")
 	store := &mockFlowReader{
@@ -218,14 +248,15 @@ func TestAllocateStorage_ObjectIDsMode_URLError(t *testing.T) {
 			return okFlow(nil), nil
 		},
 	}
-	obj := &mockObjectStore{
-		generateUploadURLFn: func(_ context.Context, _, _ string) (string, error) {
+	obj := &fakeURLs{
+		presignPutFn: func(_ context.Context, _, _ string) (string, error) {
 			return "", urlErr
 		},
 	}
 	svc := newSvc(t, store, obj)
 	_, err := svc.AllocateStorage(context.Background(), uuid.New(), storage.AllocateRequest{
 		ObjectIDs: []string{"obj-1"},
+		Presigned: true,
 	})
 	if !errors.Is(err, urlErr) {
 		t.Errorf("expected urlErr, got %v", err)
@@ -246,11 +277,11 @@ func TestAllocateStorage_SizeBounds(t *testing.T) {
 		name string
 		req  storage.AllocateRequest
 	}{
-		{"negative limit panics make", storage.AllocateRequest{Limit: intPtr(-1)}},
-		{"zero limit allocates nothing", storage.AllocateRequest{Limit: intPtr(0)}},
-		{"limit over the cap", storage.AllocateRequest{Limit: intPtr(storage.MaxAllocate + 1)}},
-		{"limit large enough to exhaust memory", storage.AllocateRequest{Limit: intPtr(2_000_000_000)}},
-		{"object_ids over the cap", storage.AllocateRequest{ObjectIDs: make([]string, storage.MaxAllocate+1)}},
+		{"negative limit panics make", storage.AllocateRequest{Limit: intPtr(-1), Presigned: true}},
+		{"zero limit allocates nothing", storage.AllocateRequest{Limit: intPtr(0), Presigned: true}},
+		{"limit over the cap", storage.AllocateRequest{Limit: intPtr(storage.MaxAllocate + 1), Presigned: true}},
+		{"limit large enough to exhaust memory", storage.AllocateRequest{Limit: intPtr(2_000_000_000), Presigned: true}},
+		{"object_ids over the cap", storage.AllocateRequest{ObjectIDs: make([]string, storage.MaxAllocate+1), Presigned: true}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -261,8 +292,8 @@ func TestAllocateStorage_SizeBounds(t *testing.T) {
 			}
 			// Fails the test if the guard let the request through: no
 			// presigned URL should ever be minted for a rejected size.
-			obj := &mockObjectStore{generateUploadURLFn: func(_ context.Context, _, _ string) (string, error) {
-				t.Error("GenerateUploadURL called for an out-of-range request")
+			obj := &fakeURLs{presignPutFn: func(_ context.Context, _, _ string) (string, error) {
+				t.Error("PresignPutURL called for an out-of-range request")
 				return "", nil
 			}}
 			svc := newSvc(t, store, obj)
@@ -287,15 +318,15 @@ func TestAllocateStorage_AtTheCap(t *testing.T) {
 			return okFlow(nil), nil
 		},
 	}
-	obj := &mockObjectStore{generateUploadURLFn: okUploadURL}
+	obj := &fakeURLs{presignPutFn: okUploadURL}
 	svc := newSvc(t, store, obj)
 
 	result, err := svc.AllocateStorage(context.Background(), uuid.New(),
-		storage.AllocateRequest{Limit: intPtr(storage.MaxAllocate)})
+		storage.AllocateRequest{Limit: intPtr(storage.MaxAllocate), Presigned: true})
 	if err != nil {
 		t.Fatalf("the cap itself must be accepted, got: %v", err)
 	}
-	if len(result) != storage.MaxAllocate {
-		t.Fatalf("expected %d objects, got %d", storage.MaxAllocate, len(result))
+	if len(result.Objects) != storage.MaxAllocate {
+		t.Fatalf("expected %d objects, got %d", storage.MaxAllocate, len(result.Objects))
 	}
 }

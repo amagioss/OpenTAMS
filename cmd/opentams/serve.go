@@ -26,6 +26,7 @@ import (
 	"github.com/amagioss/opentams/internal/service/flow"
 	"github.com/amagioss/opentams/internal/service/segment"
 	"github.com/amagioss/opentams/internal/service/storage"
+	"github.com/amagioss/opentams/internal/storagebackend"
 	"github.com/amagioss/opentams/pkg/jwtauth"
 	"github.com/amagioss/opentams/pkg/logger"
 	"github.com/amagioss/opentams/pkg/metrics"
@@ -162,7 +163,14 @@ func newAPIServer(cfg *config.Config, log *zap.Logger, reg *metrics.Registry, po
 		Metrics:             svcMetrics,
 		ControlledStorageID: cfg.ObjectStoreID,
 	})
-	storSvc := storage.New(ms, obj, svcMetrics, cfg.ObjectStoreID, cfg.ObjectStorePresignExpiry)
+	backends, err := storagebackend.FromConfig(cfg, obj)
+	if err != nil {
+		log.Error("failed to build storage backend registry", zap.Error(err),
+			zap.Bool("retry_safe", false),
+			zap.String("check", "OBJECT_STORE_* variables"))
+		return nil, nil, fmt.Errorf("storage backends: %w", err)
+	}
+	storSvc := storage.New(ms, backends, svcMetrics, cfg.ObjectStorePresignExpiry)
 
 	checker, err := health.New(health.Options{DB: ms, Object: obj})
 	if err != nil {
