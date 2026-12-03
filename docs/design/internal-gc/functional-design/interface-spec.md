@@ -212,7 +212,7 @@ The `storage_id` field is empty for a BYOS row.
 | `GC_BATCH_SIZE` | integer | `1000` | 1 to 1000 | `gc` | yes |
 | `GC_ALLOCATION_GRACE` | Go duration | `5m` | 0 or more | `gc` | yes |
 | `OBJECT_STORE_PRESIGN_EXPIRY` | Go duration | `1h` | 300 s or more (new rule) | `serve`, `gc` | yes |
-| `OPENTAMS_OBJECT_STORE_ID` | string | `default` | not empty | `serve`, `gc`. Must be equal in both. | yes |
+| `OPENTAMS_OBJECT_STORE_ID` | string | none (derived from `OBJECT_STORE_ENDPOINT` and `OBJECT_STORE_BUCKET`; was `default`) | a lowercase UUID of version 1 to 5 ([ADR-0042](../../../adr/0042-non-presigned-storage-urls-and-storage-backend-identity.md)) | `serve`, `gc`. Must be equal in both. | yes |
 | `SERVER_PORT` | integer | `8080` | 1 to 65535 | `serve`, `gc` (admin listener) | yes |
 | `SERVER_GRACEFUL_SHUTDOWN_PERIOD` | Go duration | `30s` | (no change) | `serve`, `gc` | yes |
 

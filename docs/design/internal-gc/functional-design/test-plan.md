@@ -45,9 +45,9 @@ status: Complete
 - Rules: BR-GC-01, BR-GC-02.
 
 **TC-GC-002: The service sends the IDs and settings to the store.** Unit, `internal/service/storage`.
-- Given: a fake store that records its arguments, a fake object store that returns `https://u/<id>`, storage ID `default`, presign expiry 1h.
-- When: `AllocateStorage(ctx, F, AllocateRequest{Limit: ptr(2)})`.
-- Then: `GenerateUploadURL` is called 2 times before `AllocateObjects`. `AllocateObjects` is called once with `Requested = false`, `TTL = 1h`, `StorageID = "default"`, and `IDs` equal to the 2 IDs of the response, in the same sequence.
+- Given: a fake store that records its arguments, a fake `storagebackend.URLs` whose `PresignPutURL` returns `https://u/<id>`, in a registry with one backend of ID `a6259891-1a49-5ba3-9e0e-4cd9557924ba`, allocation TTL 1h.
+- When: `AllocateStorage(ctx, F, AllocateRequest{Limit: ptr(2), Presigned: true})`.
+- Then: `PresignPutURL` is called 2 times before `AllocateObjects`. `AllocateObjects` is called once with `Requested = false`, `TTL = 1h`, `StorageID = "a6259891-1a49-5ba3-9e0e-4cd9557924ba"` (the registry ID), and `IDs` equal to the 2 IDs of the response, in the same sequence.
 - Rules: BR-GC-01, BR-GC-05.
 
 **TC-GC-003: Mode `object_ids` with new IDs keeps the request sequence.** Unit, `internal/service/storage`.
@@ -690,9 +690,9 @@ Use the HTTP handlers through the router with authentication in development mode
 
 **TC-GC-153: Allocation grace.** `GC_ALLOCATION_GRACE=-1s` gives an error. `0s` gives no error. Rules: section 11 of the logic model.
 
-**TC-GC-154: Defaults.** With no GC variables: `GCPollInterval = 15m`, `GCBatchSize = 1000`, `GCAllocationGrace = 5m`, `ObjectStoreID = "default"`. Rules: section 11.
+**TC-GC-154: Defaults.** With no GC variables: `GCPollInterval = 15m`, `GCBatchSize = 1000`, `GCAllocationGrace = 5m`. `ObjectStoreID` is empty, and the effective ID is derived (ADR-0042, TC-SB-001). Rules: section 11.
 
-**TC-GC-155: The storage ID setting.** `OPENTAMS_OBJECT_STORE_ID=store-b` gives `ObjectStoreID = "store-b"`. Rules: section 11.
+**TC-GC-155: The storage ID setting.** A valid lowercase UUID in `OPENTAMS_OBJECT_STORE_ID` gives that `ObjectStoreID`. A value that is not a UUID, for example `store-b`, gives an error (ADR-0042, TC-SB-005, TC-SB-006). Rules: section 11.
 
 ## 10. Serviceability tests (`internal/gc`, unit)
 

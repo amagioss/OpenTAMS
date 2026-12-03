@@ -9,10 +9,19 @@ all re-derive row addresses from the same seeded generator, so the
 `**--preset` / `--segments` / `--seed` triple MUST be identical** across load,
 bench, and loadgen. Pick it once and reuse it everywhere.
 
+`scaletest-loader load` and `scaletest-bench run` also need `--storage-id`. They
+write this value in `objects.storage_id`. It must be the storage ID of the
+`serve` and `gc` under test, else the GC skips the loaded rows (BR-GC-30). The
+loader runs before the server starts (§3, §8), so choose a lowercase UUID now.
+Set `OPENTAMS_OBJECT_STORE_ID` to the same value on `serve` and `gc`. Or
+compute the derived ID with the rule in
+[ADR-0042](adr/0042-non-presigned-storage-urls-and-storage-backend-identity.md).
+
 ```
 PRESET=6
 SEGMENTS=500000000
 SEED=42
+STORAGE_ID=<lowercase UUID>
 ```
 
 ---
@@ -50,7 +59,7 @@ the bulk `COPY`, so the long tail of the load is the index build, not the copy:
 
 ```bash
 scaletest-loader load --preset=$PRESET --segments=$SEGMENTS --seed=$SEED \
-  --workers=8 --reset
+  --storage-id=$STORAGE_ID --workers=8 --reset
 ```
 
 `--reset` truncates first. Run inside `screen`/`tmux` — a 500M load + GiST build
@@ -265,7 +274,7 @@ scaletest-bench list-buckets       # show bucket names + which are opt-in
 
 # default run = the 8 segment buckets (read/write/delete); excludes opt-in extras:
 scaletest-bench run --preset=$PRESET --segments=$SEGMENTS --seed=$SEED \
-  --samples=2000 --warmup=200 \
+  --storage-id=$STORAGE_ID --samples=2000 --warmup=200 \
   --report=bench-baseline-$(date +%F).json
 ```
 

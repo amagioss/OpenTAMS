@@ -203,15 +203,15 @@ OBJECT_ID=$(echo "$ALLOC" | jq -r '.media_objects[0].object_id')
 PUT_URL=$(echo "$ALLOC"  | jq -r '.media_objects[0].put_url.url')
 
 # 3. Upload the media bytes externally, straight to object storage.
-#    Content-Type must match the flow codec (echoed in put_url.content-type).
+#    Send put_url.content-type (the flow codec) as the Content-Type.
 curl -X PUT -H "Content-Type: video/h264" --upload-file ./chunk.ts "$PUT_URL"
 
 # 4. Register the uploaded object as a segment on the flow's timeline.
 tamsctl segment register --flow-id "$FLOW_ID" --object-id "$OBJECT_ID" --timerange "[0:0_10:0)"
 
 # 5. Read it back by time-range. Each segment carries its get_urls (download
-#    URLs) by default; add --presigned to keep only presigned ones, or --all
-#    to follow pagination across many segments.
+#    URLs: one presigned, one unsigned) by default; add --presigned to keep
+#    only presigned ones, or --all to follow pagination across many segments.
 tamsctl segment get --flow-id "$FLOW_ID" --timerange "[0:0_10:0)"
 ```
 

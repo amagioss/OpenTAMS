@@ -122,7 +122,7 @@ func newRealSegHandler(t *testing.T, store metastore.Store, idem *statefulIdem) 
 	m, err := service.NewAppServiceMetrics(prometheus.NewRegistry())
 	require.NoError(t, err)
 	svc := segment.New(segment.Deps{Meta: store, Logger: zap.NewNop(), Metrics: m})
-	return handlers.New(nil, testConfig(), nil, nil, svc, nil, idem, nil, newFakeObjectStore())
+	return handlers.New(nil, testConfig(), nil, nil, svc, nil, idem, nil, testRegistry(newFakeURLs()))
 }
 
 func postOne(t *testing.T, h *handlers.Handler, flowID, key, tr string) (api.PostFlowSegmentsResponseObject, error) {

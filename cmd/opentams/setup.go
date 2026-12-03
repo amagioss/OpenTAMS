@@ -11,6 +11,7 @@ import (
 
 	"github.com/amagioss/opentams/internal/config"
 	"github.com/amagioss/opentams/internal/objectstore"
+	"github.com/amagioss/opentams/internal/storagebackend"
 	"github.com/amagioss/opentams/pkg/logger"
 	"github.com/amagioss/opentams/pkg/metrics"
 )
@@ -80,4 +81,29 @@ func openObjectStore(cfg *config.Config, log *zap.Logger) (*objectstore.S3Store,
 		return nil, fmt.Errorf("objectstore: %w", err)
 	}
 	return obj, nil
+}
+
+// openBackends builds the registry and writes the line of BR-SB-07 for
+// each backend. It writes the WARN of BR-SB-09 when the AWS SDK settings
+// supplied the endpoint; the WARN never holds the endpoint value.
+func openBackends(cfg *config.Config, obj *objectstore.S3Store, log *zap.Logger) (*storagebackend.Registry, error) {
+	backends, err := storagebackend.FromConfig(cfg, obj)
+	if err != nil {
+		log.Error("failed to initialize storage backends", zap.Error(err),
+			zap.Bool("retry_safe", false),
+			zap.String("check", "OBJECT_STORE_* variables"))
+		return nil, fmt.Errorf("storage backends: %w", err)
+	}
+	if obj.EndpointFromSDK() {
+		log.Warn("object store endpoint set by AWS SDK settings: storage_id and tags assume AWS S3. Set OBJECT_STORE_ENDPOINT if the store is not AWS S3",
+			zap.String("check", "AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_S3, endpoint_url in the AWS config file"))
+	}
+	for _, b := range backends.All() {
+		log.Info("storage backend",
+			zap.String("storage_id", b.ID),
+			zap.String("id_source", string(b.IDSource)),
+			zap.String("label", b.Label),
+			zap.Bool("default", backends.IsDefault(b.ID)))
+	}
+	return backends, nil
 }

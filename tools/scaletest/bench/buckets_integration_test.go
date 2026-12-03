@@ -94,11 +94,12 @@ func TestBucketsAgainstSmallDataset(t *testing.T) {
 
 	const samples, warmup = 3, 1
 	env := &benchEnv{
-		store:   metastore.New(pool),
-		gen:     g,
-		plan:    plan,
-		samples: samples,
-		warmup:  warmup,
+		store:     metastore.New(pool),
+		gen:       g,
+		plan:      plan,
+		samples:   samples,
+		warmup:    warmup,
+		storageID: "a6259891-1a49-5ba3-9e0e-4cd9557924ba",
 	}
 
 	for _, b := range defaultBuckets() {
@@ -137,12 +138,13 @@ func TestDeepBucketsAgainstSmallDataset(t *testing.T) {
 	seedSmall(t, pool, g)
 
 	env := &benchEnv{
-		store:   metastore.New(pool),
-		pool:    pool,
-		gen:     g,
-		plan:    plan,
-		samples: 10,
-		warmup:  0,
+		store:     metastore.New(pool),
+		pool:      pool,
+		gen:       g,
+		plan:      plan,
+		samples:   10,
+		warmup:    0,
+		storageID: "a6259891-1a49-5ba3-9e0e-4cd9557924ba",
 	}
 
 	deep := deepBuckets()

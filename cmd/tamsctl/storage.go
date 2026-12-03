@@ -4,6 +4,8 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+
+	"github.com/amagioss/opentams/internal/tamsctl"
 )
 
 func newStorageCmd() *cobra.Command {
@@ -20,6 +22,8 @@ func newStorageCreateCmd() *cobra.Command {
 		flowID    string
 		limit     int
 		objectIDs []string
+		storageID string
+		presigned bool
 	)
 	cmd := &cobra.Command{
 		Use:   "create",
@@ -35,11 +39,18 @@ func newStorageCreateCmd() *cobra.Command {
 			if hasLimit == hasObjectIDs {
 				return fmt.Errorf("provide exactly one of --limit or --object-id")
 			}
+			if err := validateUUID("storage-id", storageID); err != nil {
+				return err
+			}
 			client, err := clientFromCmd(cmd)
 			if err != nil {
 				return err
 			}
-			raw, err := client.AllocateStorage(cmd.Context(), flowID, limit, objectIDs)
+			opts := tamsctl.AllocateOptions{StorageID: storageID}
+			if f.Changed("presigned") {
+				opts.Presigned = &presigned
+			}
+			raw, err := client.AllocateStorage(cmd.Context(), flowID, limit, objectIDs, opts)
 			if err != nil {
 				return err
 			}
@@ -50,6 +61,8 @@ func newStorageCreateCmd() *cobra.Command {
 	f.StringVar(&flowID, "flow-id", "", "flow id (required)")
 	f.IntVar(&limit, "limit", 0, "number of object ids to allocate")
 	f.StringArrayVar(&objectIDs, "object-id", nil, "explicit object id; repeat per id (--object-id a --object-id b)")
+	f.StringVar(&storageID, "storage-id", "", "storage backend id (a UUID from 'tamsctl service storage-backends'); the default backend when not given")
+	f.BoolVar(&presigned, "presigned", false, "true = presigned put_urls, false = unsigned put_urls (sent only when given; the server default is presigned)")
 	_ = cmd.MarkFlagRequired("flow-id")
 	return cmd
 }

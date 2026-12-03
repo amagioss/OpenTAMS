@@ -155,7 +155,7 @@ func TestAllocateStorage_LimitBody(t *testing.T) {
 	srv := recordingServer(t, http.StatusCreated, `{}`, &got)
 	c := NewClient(srv.URL, "t")
 
-	_, err := c.AllocateStorage(context.Background(), "flow-1", 10, nil)
+	_, err := c.AllocateStorage(context.Background(), "flow-1", 10, nil, AllocateOptions{})
 
 	require.NoError(t, err)
 	assert.Equal(t, http.MethodPost, got.method)
@@ -168,7 +168,7 @@ func TestAllocateStorage_ObjectIDsBody(t *testing.T) {
 	srv := recordingServer(t, http.StatusCreated, `{}`, &got)
 	c := NewClient(srv.URL, "t")
 
-	_, err := c.AllocateStorage(context.Background(), "flow-1", 0, []string{"o1", "o2"})
+	_, err := c.AllocateStorage(context.Background(), "flow-1", 0, []string{"o1", "o2"}, AllocateOptions{})
 
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"object_ids":["o1","o2"]}`, got.body)

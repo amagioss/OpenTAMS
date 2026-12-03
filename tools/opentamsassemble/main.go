@@ -192,8 +192,9 @@ func streamSegment(ctx context.Context, httpClient *http.Client, rawURL string, 
 	return io.Copy(dst, resp.Body)
 }
 
-// pickGetURL chooses an HTTP(S) URL from a segment's get_urls list,
-// skipping the canonical `s3://` URI that OpenTAMS also returns.
+// pickGetURL chooses a URL from a segment's get_urls list. It selects the
+// first fetchable entry with presigned set to true, else the first
+// fetchable http or https entry.
 //
 // The URLs come from the server's response, so this tool fetches whatever
 // the service instance points it at. That is the job — but it means a
@@ -211,16 +212,14 @@ func pickGetURL(s api.FlowSegment) string {
 		return ""
 	}
 	for _, g := range *s.GetUrls {
-		if g.Url == "" {
-			continue
+		if g.Presigned != nil && *g.Presigned && isFetchableURL(g.Url) {
+			return g.Url
 		}
-		if strings.HasPrefix(g.Url, "s3://") {
-			continue
+	}
+	for _, g := range *s.GetUrls {
+		if isFetchableURL(g.Url) {
+			return g.Url
 		}
-		if !isFetchableURL(g.Url) {
-			continue
-		}
-		return g.Url
 	}
 	return ""
 }

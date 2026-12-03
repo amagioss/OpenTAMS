@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,8 +19,8 @@ import (
 	"github.com/amagioss/opentams/internal/httpx/conversion"
 	"github.com/amagioss/opentams/internal/idempotency"
 	"github.com/amagioss/opentams/internal/metastore"
-	"github.com/amagioss/opentams/internal/objectstore"
 	"github.com/amagioss/opentams/internal/service/segment"
+	"github.com/amagioss/opentams/internal/storagebackend"
 	"github.com/amagioss/opentams/internal/timerange"
 	"github.com/amagioss/opentams/pkg/httplog"
 	"github.com/amagioss/opentams/pkg/logger"
@@ -85,7 +86,7 @@ func (h *Handler) GetFlowSegments(ctx context.Context, req api.GetFlowSegmentsRe
 	}
 
 	body := conversion.SegmentPageToAPI(page)
-	h.projectSegmentURLs(ctx, log, page, body, params.Presigned)
+	h.projectSegmentURLs(ctx, log, page, body, params)
 	// SCN-HTTP-22: the strict-server framework writes
 	// X-Paging-NextKey via fmt.Sprint, so a CR/LF embedded in the
 	// cursor would split into a smuggled response header. Strip CR
@@ -629,124 +630,143 @@ func cachedPostResponse(c *idempotency.CachedResponse) api.PostFlowSegmentsRespo
 var _ = apperror.ErrSchemaValidation
 
 // =============================================================================
-// URL projection — BR-HTTP-05 / SCN-HTTP-15a–e / SCN-HTTP-19.
+// get_urls projection: BR-SB-40 to BR-SB-48.
 // =============================================================================
 //
-// The handler — not the service, not the conversion layer — owns this
-// step (REQ-HTTP-20). Classification is shape-derived: a segment with
-// empty `GetURLs` is controlled (server owns the bytes); a segment with
-// any stored `GetURLs` is BYOS. Each segment's `get_urls` array is
-// projected onto the wire shape:
-//
-//   - Controlled (`len(seg.GetURLs) == 0`): handler synthesises one or
-//     two entries from `objectstore.GenerateDownloadURL`, applying the
-//     `?presigned` filter. Label format:
-//     `<provider>.<region>:<store_product>:opentams`.
-//   - BYOS (`len(seg.GetURLs) > 0`): handler emits the stored entries
-//     verbatim with `controlled:false` stamped explicitly (GET-schema
-//     default is `true`).
-//
-// `?presigned=false` MUST short-circuit signing (REQ-HTTP-22): the
-// objectstore returns an empty `PresignedURL`; we skip the HTTPS entry.
+// A segment with empty GetURLs is controlled; its entries come from the
+// default backend of the registry. A segment with stored GetURLs is BYOS.
 
-// projectSegmentURLs overwrites `out[i].GetUrls` for each segment in the
-// page. The input slice ordering is preserved; failures on a single
-// segment are logged and that segment's `GetUrls` is left empty rather
-// than failing the whole request — partial visibility is preferable to
-// 5xx (per behaviour-doc operational note: signing errors should not
-// take a list endpoint down).
+// urlFilter holds the get_urls filters of one request (BR-SB-41).
+type urlFilter struct {
+	presigned  *bool
+	labels     []string // nil: no label filter
+	storageIDs []string // empty: no storage ID filter
+	verbose    bool
+}
+
+func newURLFilter(p domain.ListParams) urlFilter {
+	return urlFilter{
+		presigned:  p.Presigned,
+		labels:     p.AcceptGetURLs,
+		storageIDs: p.AcceptStorageIDs,
+		verbose:    p.VerboseStorage,
+	}
+}
+
+// controlled returns which controlled entries survive for backend b.
+func (f urlFilter) controlled(b *storagebackend.Backend) (keepPresigned, keepUnsigned bool) {
+	labelOK := f.labels == nil || slices.Contains(f.labels, b.Label)
+	idOK := len(f.storageIDs) == 0 || slices.Contains(f.storageIDs, b.ID)
+	if !labelOK || !idOK {
+		return false, false
+	}
+	return f.presigned == nil || *f.presigned, f.presigned == nil || !*f.presigned
+}
+
+// keepBYOS reports whether a BYOS entry with this label survives (BR-SB-45).
+func (f urlFilter) keepBYOS(label string) bool {
+	if f.presigned != nil && *f.presigned {
+		return false
+	}
+	if len(f.storageIDs) > 0 {
+		return false
+	}
+	if f.labels != nil && (label == "" || !slices.Contains(f.labels, label)) {
+		return false
+	}
+	return true
+}
+
+// projectSegmentURLs overwrites out[i].GetUrls for each segment of the
+// page. It signs a URL only if the response keeps it (BR-SB-42). A
+// signature error removes only the presigned entry of that segment, and
+// the request writes at most one WARN line (BR-SB-48).
 func (h *Handler) projectSegmentURLs(
 	ctx context.Context,
 	log *zap.Logger,
 	page domain.SegmentPage,
 	out []api.FlowSegment,
-	presigned *bool,
+	params domain.ListParams,
 ) {
+	f := newURLFilter(params)
+	var (
+		b            *storagebackend.Backend
+		v            backendView
+		keepP, keepU bool
+		failed       int
+		firstID      string
+		firstErr     error
+	)
 	for i := range page.Items {
 		seg := &page.Items[i]
+		var entries []segGetURL
 		if len(seg.GetURLs) == 0 {
-			entries, err := h.controlledGetURLs(ctx, seg.ObjectID, presigned)
-			if err != nil {
-				log.Warn("URL projection: controlled segment failed",
-					zap.String("object_id", seg.ObjectID), zap.Error(err))
-				out[i].GetUrls = nil
-				continue
+			// Lazy: a nil registry is valid when the page has no controlled segment.
+			if b == nil {
+				b = h.backends.Default()
+				v = h.views[b.ID]
+				keepP, keepU = f.controlled(b)
 			}
-			out[i].GetUrls = &entries
-			continue
+			if keepP {
+				u, err := b.URLs.PresignGetURL(ctx, seg.ObjectID)
+				if err != nil {
+					failed++
+					if failed == 1 {
+						firstID, firstErr = seg.ObjectID, err
+					}
+				} else {
+					entries = append(entries, controlledEntry(u, true, v, f.verbose))
+				}
+			}
+			if keepU {
+				entries = append(entries, controlledEntry(b.URLs.ObjectURL(seg.ObjectID), false, v, f.verbose))
+			}
+		} else {
+			entries = byosGetURLs(seg.GetURLs, f)
 		}
-		entries := byosGetURLs(seg.GetURLs, presigned)
 		if len(entries) == 0 {
 			out[i].GetUrls = nil
 			continue
 		}
 		out[i].GetUrls = &entries
 	}
+	if failed > 0 {
+		log.Warn("URL projection: presign failed",
+			zap.Int("failed_segments", failed),
+			zap.String("object_id", firstID),
+			zap.Error(firstErr))
+	}
 }
 
-// controlledGetURLs synthesises `get_urls` for a controlled segment via
-// the objectstore. Implements the algorithm in BR-HTTP-05.
-func (h *Handler) controlledGetURLs(
-	ctx context.Context,
-	objectID string,
-	presigned *bool,
-) ([]segGetURL, error) {
-	set, err := h.objects.GenerateDownloadURL(ctx, objectID, objectstore.DownloadURLOpts{Presigned: presigned})
-	if err != nil {
-		return nil, err
+// controlledEntry builds one controlled entry (BR-SB-44).
+func controlledEntry(url string, presigned bool, v backendView, verbose bool) segGetURL {
+	e := segGetURL{Url: url, Label: v.label}
+	if presigned {
+		e.Presigned = ptr(true)
 	}
-	label := backendLabel(set.Backend)
-	storageID := optStr(set.StorageID)
-
-	out := make([]segGetURL, 0, 2)
-	// Emit the storage URI entry unless ?presigned=true filters it out.
-	if presigned == nil || !*presigned {
-		out = append(out, segGetURL{
-			Url:       set.StorageURI,
-			Label:     optStr(label),
-			StorageId: storageID,
-		})
+	if verbose {
+		e.StorageId = v.storageID
+		e.Provider = v.provider
+		e.Region = v.region
+		e.StoreType = v.storeType
+		e.StoreProduct = v.storeProduct
+		e.Tags = v.tags
 	}
-	// HTTPS entry — emitted unless ?presigned=false filters it out.
-	// The objectstore short-circuits signing in that case (PresignedURL
-	// stays empty); the entry is also omitted if the URL is empty for any
-	// other reason.
-	if (presigned == nil || *presigned) && set.PresignedURL != "" {
-		tr := true
-		out = append(out, segGetURL{
-			Url:       set.PresignedURL,
-			Label:     optStr(label),
-			StorageId: storageID,
-			Presigned: &tr,
-		})
-	}
-	return out, nil
+	return e
 }
 
-// byosGetURLs maps stored `domain.GetURL` entries to the wire shape,
-// stamping `controlled:false` explicitly (GET-schema default is true).
-// Applies the `?presigned` filter on each stored entry's canonical
-// presigned value.
-func byosGetURLs(stored []domain.GetURL, presigned *bool) []segGetURL {
-	if len(stored) == 0 {
-		return nil
-	}
+// byosGetURLs maps the stored entries that survive the filter to the
+// wire shape, with controlled:false on each (BR-SB-45).
+func byosGetURLs(stored []domain.GetURL, f urlFilter) []segGetURL {
 	out := make([]segGetURL, 0, len(stored))
 	for i := range stored {
-		// Stored BYOS entries are always presigned == false at the schema
-		// default. Filter:
-		//   ?presigned=true  → drop
-		//   ?presigned=false → keep
-		//   absent           → keep
-		if presigned != nil && *presigned {
+		if !f.keepBYOS(stored[i].Label) {
 			continue
 		}
-		ctrl := false
 		out = append(out, segGetURL{
 			Url:        stored[i].URL,
 			Label:      optStr(stored[i].Label),
-			Controlled: &ctrl,
-			// Presigned omitted — schema default false matches stored entry.
+			Controlled: ptr(false),
 		})
 	}
 	return out
@@ -768,13 +788,8 @@ type segGetURL = struct {
 	StorageId        *api.Uuid                        `json:"storage_id,omitempty"`
 	StoreProduct     *string                          `json:"store_product,omitempty"`
 	StoreType        *api.FlowSegmentGetUrlsStoreType `json:"store_type,omitempty"`
+	Tags             *api.Tags                        `json:"tags,omitempty"`
 	Url              string                           `json:"url"`
-}
-
-// backendLabel renders the per-deployment URL label per BR-HTTP-05:
-// `<provider>.<region>:<store_product>:opentams`.
-func backendLabel(b objectstore.BackendInfo) string {
-	return b.Provider + "." + b.Region + ":" + b.StoreProduct + ":opentams"
 }
 
 // optStr returns nil for empty strings — the wire schema treats every

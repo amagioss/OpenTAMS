@@ -24,6 +24,8 @@ type benchEnv struct {
 	plan    dataset.Plan
 	samples int
 	warmup  int
+	// storageID is stamped on the objects that the write buckets create.
+	storageID string
 }
 
 // bucketDef is one measurable workload. run executes the measurement

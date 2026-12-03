@@ -22,15 +22,16 @@ type AllocateParams struct {
 
 // Allocation errors. AllocateObjects wraps each one in an *ObjectError.
 var (
-	ErrObjectExists    = errors.New("metastore: object already exists")
-	ErrObjectDeleting  = errors.New("metastore: object is being deleted")
-	ErrObjectWrongFlow = errors.New("metastore: object is allocated to a different flow")
+	ErrObjectExists       = errors.New("metastore: object already exists")
+	ErrObjectDeleting     = errors.New("metastore: object is being deleted")
+	ErrObjectWrongFlow    = errors.New("metastore: object is allocated to a different flow")
+	ErrObjectWrongStorage = errors.New("metastore: object is allocated to a different storage backend")
 )
 
 // ObjectError carries the object ID of an allocation error.
 type ObjectError struct {
 	ID  string
-	Err error // one of the three sentinels
+	Err error // one of the sentinels above
 }
 
 func (e *ObjectError) Error() string { return fmt.Sprintf("metastore: object %q: %v", e.ID, e.Err) }
@@ -90,6 +91,7 @@ func allocateRequested(ctx context.Context, tx pgx.Tx, p AllocateParams, id stri
 		ON CONFLICT (id) DO UPDATE
 		    SET expires_at = EXCLUDED.expires_at
 		    WHERE allocations.flow_id = EXCLUDED.flow_id
+		      AND allocations.storage_id = EXCLUDED.storage_id
 		      AND allocations.deleting = false
 		RETURNING id`,
 		id, p.FlowID, p.StorageID, ttl).Scan(&written)
@@ -100,12 +102,21 @@ func allocateRequested(ctx context.Context, tx pgx.Tx, p AllocateParams, id stri
 		return fmt.Errorf("metastore: write allocation %q: %w", id, err)
 	}
 
-	var allocationDeleting bool
-	if err := tx.QueryRow(ctx, `SELECT deleting FROM allocations WHERE id = $1`, id).Scan(&allocationDeleting); err != nil {
+	var (
+		allocationFlow     uuid.UUID
+		allocationStorage  string
+		allocationDeleting bool
+	)
+	if err := tx.QueryRow(ctx, `SELECT flow_id, storage_id, deleting FROM allocations WHERE id = $1`, id).
+		Scan(&allocationFlow, &allocationStorage, &allocationDeleting); err != nil {
 		return fmt.Errorf("metastore: read allocation %q: %w", id, err)
 	}
-	if allocationDeleting {
+	switch {
+	case allocationDeleting:
 		return &ObjectError{ID: id, Err: ErrObjectDeleting}
+	case allocationFlow != p.FlowID:
+		return &ObjectError{ID: id, Err: ErrObjectWrongFlow}
+	default:
+		return &ObjectError{ID: id, Err: ErrObjectWrongStorage}
 	}
-	return &ObjectError{ID: id, Err: ErrObjectWrongFlow}
 }

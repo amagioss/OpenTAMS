@@ -76,6 +76,8 @@ func newSegmentRegisterCmd() *cobra.Command {
 func newSegmentGetCmd() *cobra.Command {
 	var flowID string
 	var p tamsctl.SegmentGetParams
+	var acceptGetURLs, acceptStorageIDs string
+	var presigned bool
 	cmd := &cobra.Command{
 		Use:   "get",
 		Short: "List segments for a flow",
@@ -87,6 +89,17 @@ func newSegmentGetCmd() *cobra.Command {
 			client, err := clientFromCmd(cmd)
 			if err != nil {
 				return err
+			}
+			f := cmd.Flags()
+			p.AcceptGetURLs, p.AcceptStorageIDs, p.Presigned = nil, nil, nil
+			if f.Changed("accept-get-urls") {
+				p.AcceptGetURLs = &acceptGetURLs
+			}
+			if f.Changed("accept-storage-ids") {
+				p.AcceptStorageIDs = &acceptStorageIDs
+			}
+			if f.Changed("presigned") {
+				p.Presigned = &presigned
 			}
 			return runList(cmd, func(pageToken string) (*tamsctl.Page, error) {
 				p.PageToken = pageToken
@@ -100,9 +113,9 @@ func newSegmentGetCmd() *cobra.Command {
 	f.StringVar(&p.ObjectID, "object-id", "", "filter by object id")
 	f.BoolVar(&p.ReverseOrder, "reverse-order", false, "reverse order")
 	f.BoolVar(&p.VerboseStorage, "verbose-storage", false, "include verbose storage")
-	f.StringVar(&p.AcceptGetURLs, "accept-get-urls", "", "comma-separated get_urls labels to include (empty string returns none)")
-	f.StringVar(&p.AcceptStorageIDs, "accept-storage-ids", "", "comma-separated storage ids")
-	f.BoolVar(&p.Presigned, "presigned", false, "request presigned URLs")
+	f.StringVar(&acceptGetURLs, "accept-get-urls", "", "comma-separated get_urls labels to include (empty string returns none)")
+	f.StringVar(&acceptStorageIDs, "accept-storage-ids", "", "comma-separated storage ids")
+	f.BoolVar(&presigned, "presigned", false, "filter get_urls: true = presigned only, false = unsigned only (sent only when given)")
 	f.BoolVar(&p.IncludeObjectTimerange, "include-object-timerange", false, "include object timerange")
 	f.IntVar(&p.Limit, "limit", 100, "max results per page")
 	addListFlags(cmd)

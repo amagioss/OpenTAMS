@@ -22,7 +22,7 @@ Last reviewed against TAMS v8.0 on 2026-06-09, against OpenTAMS HEAD `38570fc`.
 | `GET /tams/v1/` | Implemented | Returns service metadata (name, API version, supported formats, link header for paginatable resources). |
 | `GET /tams/v1/service` | Implemented | Service info for capability discovery. Advertises `min_object_timeout` and `min_presigned_url_timeout`, both with the value of `OBJECT_STORE_PRESIGN_EXPIRY` (300 s or more). Both fields are TAMS 8.1 additions carried into the vendored 8.0 schemas (see [`api/schemas/README.md`](../api/schemas/README.md)). |
 | `POST /tams/v1/service` | Not implemented | Spec allows updating service metadata. OpenTAMS serves service metadata as read-only today. |
-| `GET /tams/v1/service/storage-backends` | Implemented | Lists configured storage backends; OpenTAMS exposes one (the configured S3-compatible bucket) per deployment. Multi-backend tenancy is Out of scope for v0.1.0. |
+| `GET /tams/v1/service/storage-backends` | Implemented | Lists configured storage backends; OpenTAMS exposes one (the configured S3-compatible bucket) per deployment. Multi-backend tenancy is Out of scope for v0.1.0. The item includes `id` (the effective storage ID: `OPENTAMS_OBJECT_STORE_ID`, or a UUID derived from `OBJECT_STORE_ENDPOINT` and `OBJECT_STORE_BUCKET`), `default_storage: true`, `label`, and `tags`. The tags are `_opentams_store_name` (the bucket) and `_opentams_endpoint_url` (only when `OBJECT_STORE_ENDPOINT` is set). See [ADR-0042](adr/0042-non-presigned-storage-urls-and-storage-backend-identity.md). |
 | `GET /tams/v1/service/webhooks` | Not implemented | Webhook registration list/create. See [Real-time / streaming](#real-time--streaming). |
 | `HEAD /tams/v1/service/webhooks` | Not implemented | As above. |
 | `POST /tams/v1/service/webhooks` | Not implemented | Register a webhook. As above. |
@@ -88,7 +88,7 @@ Last reviewed against TAMS v8.0 on 2026-06-09, against OpenTAMS HEAD `38570fc`.
 
 | Endpoint | Status | Notes |
 |---|---|---|
-| `GET /tams/v1/flows/{flowId}/segments` | Implemented, with a divergence | Query params: `timerange` (intersection filter), `object_id`, `reverse_order`, `verbose_storage`, `accept_get_urls`, `accept_storage_ids`, `presigned`, `include_object_timerange`, plus `page`/`limit` pagination. **On an unknown flow OpenTAMS returns 404, where the spec asks for an empty list** (REQ-BEH-16) — see below. `Accept: text/event-stream` for streamed reads is **Not implemented**. |
+| `GET /tams/v1/flows/{flowId}/segments` | Implemented, with a divergence | Query params: `timerange` (intersection filter), `object_id`, `reverse_order`, `verbose_storage`, `accept_get_urls`, `accept_storage_ids`, `presigned`, `include_object_timerange`, plus `page`/`limit` pagination. OpenTAMS applies `presigned`, `accept_get_urls`, `accept_storage_ids`, and `verbose_storage` to `get_urls`. A controlled segment gets a presigned URL and an unsigned URL of the default storage backend, presigned first. OpenTAMS signs a URL only if the response keeps it. **On an unknown flow OpenTAMS returns 404, where the spec asks for an empty list** (REQ-BEH-16) — see below. **A BYOS `get_urls` entry has `controlled: false` also in non-verbose output, and an empty `accept_storage_ids` gives 400** — see below. `Accept: text/event-stream` for streamed reads is **Not implemented**. |
 | `HEAD /tams/v1/flows/{flowId}/segments` | Implemented | |
 | `POST /tams/v1/flows/{flowId}/segments` | Implemented, with a divergence | Requires `X-Idempotency-Key` (REQ-IDEM-01). Body is a single segment or a JSON array of up to 1000. Per-segment failures come back as `flow-segment-bulk-failure`. **Overlapping timeranges reject the whole batch with 422 and no `failed_segments`, rather than the spec's first-wins ordering** (REQ-BEH-15). See [Deliberate divergences on this path](#deliberate-divergences-on-this-path). **A segment timerange must be bounded, non-empty, and start-inclusive, or the segment is a per-segment `invalid-timerange` failure** (ADR-0040). **A controlled segment (no `get_urls`) must use an object ID that `POST …/storage` allocated for the same flow, or one that is already registered, or the segment is a per-segment `object-not-allocated`, `object-wrong-flow`, or `object-deleting` failure** ([ADR-0041](adr/0041-track-storage-allocations-in-a-table.md)). See [Deliberate divergences on this path](#deliberate-divergences-on-this-path). |
 | `DELETE /tams/v1/flows/{flowId}/segments` | Implemented | Bulk delete by query params (`timerange`, `object_id`). Synchronous: returns 204, and creates no `flow-delete-request`. Deletes only the segments that `timerange` covers completely, as the spec says. An empty `timerange` deletes nothing. |
@@ -152,6 +152,25 @@ an object ID that it did not get from `POST …/storage` on the same flow, or wh
 allocation expired and was deleted, gets the segment back in `failed_segments`. Allocate
 the ID on the flow, upload, then register. For `object-deleting`, use a new object ID.
 
+**A BYOS `get_urls` entry has `controlled: false` in non-verbose output**
+([ADR-0042](adr/0042-non-presigned-storage-urls-and-storage-backend-identity.md)).
+Upstream non-verbose output has only `url`, `presigned`, and `label`, and an absent
+`controlled` means `true`. Together these rules make a URL that a client registered
+look controlled. OpenTAMS adds `controlled: false` to each BYOS entry, with or without
+`verbose_storage`.
+
+*What breaks for a conformant client:* nothing that reads `controlled` as the spec
+defines it. A client that expects only `url`, `presigned`, and `label` in non-verbose
+output finds one more field.
+
+**An empty `accept_storage_ids` gives 400.** The parameter description says "Omit or
+supply empty for no filtering". The parameter schema (`uuid-list.json`) rejects an
+empty value, and the request validator applies the schema. OpenTAMS follows the
+schema.
+
+*What breaks for a conformant client:* a client that sends `accept_storage_ids=` to
+mean "no filter" gets 400. Omit the parameter.
+
 **Objects are not reclaimed on the delete request.** `DELETE /segments` removes metadata
 and decrements the object ref-count inside its transaction. The garbage collector
 (`opentams gc`) deletes the bytes later. See the note on garbage collection below.
@@ -160,7 +179,14 @@ and decrements the object ref-count inside its transaction. The garbage collecto
 
 | Endpoint | Status | Notes |
 |---|---|---|
-| `POST /tams/v1/flows/{flowId}/storage` | Implemented | Two modes: `{"limit": N}` (server picks `object_id`s) and `{"object_ids": [...]}` (client picks; idempotent across retries). The two are mutually exclusive — supplying both is 400. Both modes are capped at 100 objects per request; above that the request is rejected with 400 rather than truncated, so ask again for the rest. `limit` below 1 is also 400. Presigned URL TTL is `OBJECT_STORE_PRESIGN_EXPIRY` (default 1h). OpenTAMS records each issued object ID as an allocation, with the same lifetime as the URL. In `object_ids` mode, an ID that is registered is 400 `object-exists`, an ID allocated to a different flow is 400 `object-wrong-flow`, and an ID that the garbage collector claimed is 400 `object-deleting`. One such ID fails the whole request. A second request for the same ID on the same flow returns a new URL and a new expiry. After the expiry plus `GC_ALLOCATION_GRACE`, the garbage collector deletes the bytes of an allocation that no segment registered. Upstream TAMS defines no allocation record. |
+| `POST /tams/v1/flows/{flowId}/storage` | Implemented | Two modes: `{"limit": N}` (server picks `object_id`s) and `{"object_ids": [...]}` (client picks; idempotent across retries). The two are mutually exclusive — supplying both is 400. Both modes are capped at 100 objects per request; above that the request is rejected with 400 rather than truncated, so ask again for the rest. `limit` below 1 is also 400. `storage_id` selects the storage backend. An unknown `storage_id` is 400 `unknown-storage-id`, and an absent `storage_id` means the default backend. `presigned` (a backport, see below) selects a signed or an unsigned `put_url`. If `presigned` is absent, the `put_url` is signed. Presigned URL TTL is `OBJECT_STORE_PRESIGN_EXPIRY` (default 1h). OpenTAMS records each issued object ID as an allocation, with a lifetime of `OBJECT_STORE_PRESIGN_EXPIRY`. An unsigned `put_url` does not expire, but its allocation does. In `object_ids` mode, an ID that is registered is 400 `object-exists`, an ID allocated to a different flow is 400 `object-wrong-flow`, an ID that the garbage collector claimed is 400 `object-deleting`, and an ID allocated on the same flow to a different storage backend is 400 `object-wrong-storage`. One such ID fails the whole request. A second request for the same ID on the same flow and the same storage backend returns a new URL and a new expiry. After the expiry plus `GC_ALLOCATION_GRACE`, the garbage collector deletes the bytes of an allocation that no segment registered. Upstream TAMS defines no allocation record. |
+
+**`presigned` on `POST /flows/{flowId}/storage` is a backport.** bbc/tams PR #222
+(commit `4dee8f8`) added it after TAMS 8.0. The PR says: "Services SHOULD NOT
+solely require the use of out-of-band credentials." OpenTAMS obeys this rule, because
+presigned URLs stay the default. A `put_url` from `presigned: false` has no signature,
+so the client must have its own credentials for the store. See
+[ADR-0042](adr/0042-non-presigned-storage-urls-and-storage-backend-identity.md).
 
 ## Media objects
 
@@ -305,7 +331,7 @@ The escaping originates in the oapi-codegen strict-server response encoders. It 
 | `error.json` | Implemented, partially populated | Every 4xx/5xx response carries the correct status and `Content-Type: application/problem+json`. The body is filled in on the segments paths only; other handlers return a bare `{}` — see [Error bodies](#error-bodies) below. Note this is the OpenTAMS `ProblemDetails` mapping; the upstream TAMS `error` object itself is used by no response OpenTAMS serves. |
 | `webhook-*.json` | Not implemented | Schemas present in spec; handlers stubbed (see Real-time / streaming above). |
 | `mime-type.json`, `content-format.json`, `container-mapping.json` | Implemented | Validation only; OpenTAMS does not interpret or transcode based on these. MXF container-mapping pass-through — the field is stored and returned, but no MXF-specific business rules are enforced today (Phase 2). |
-| `service.json`, `service-post.json`, `storage-backend.json`, `storage-backends-list.json` | Implemented | |
+| `service.json`, `service-post.json`, `storage-backend.json`, `storage-backends-list.json` | Implemented | `storage-backend.json` carries `tags`, a backport from bbc/tams commit `c56e3dd` (see [`api/schemas/README.md`](../api/schemas/README.md)). The ADR-0055 tag filters are not implemented: the contract does not declare `tag.*` or `tag_exists.*` on `/service/storage-backends`, or `storage_backend_tag.*` or `storage_backend_tag_exists.*` on segments, and the server ignores them. |
 | `event-stream-common.json` | Not implemented | Used only by `text/event-stream` paths, none of which are built yet. |
 | `http-request.json` | Implemented | The HTTP-action descriptor type used by `flow-storage.json` for the `put_url` field (and by Phase 2 webhook delivery records once that surface lands). Carries the URL, method, and any required headers/body for a client-side HTTP action. |
 | `deletion-request.json` | Not implemented | Schema exists; the asynchronous delete lifecycle that uses it is not built. |

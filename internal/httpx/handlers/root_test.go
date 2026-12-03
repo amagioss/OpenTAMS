@@ -2,6 +2,7 @@ package handlers_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/amagioss/opentams/gen/api"
 	"github.com/amagioss/opentams/internal/config"
 	"github.com/amagioss/opentams/internal/httpx/handlers"
+	"github.com/amagioss/opentams/internal/storagebackend"
 )
 
 func testConfig() *config.Config {
@@ -67,21 +69,75 @@ func TestHeadService_returns200(t *testing.T) {
 	assert.True(t, ok)
 }
 
-func TestGetStorageBackends_returnsBackendFromConfig(t *testing.T) {
-	cfg := testConfig()
-	h := newHandler(cfg)
+func storageBackendsJSON(t *testing.T, h *handlers.Handler) string {
+	t.Helper()
 	resp, err := h.GetStorageBackends(context.Background(), api.GetStorageBackendsRequestObject{})
 	require.NoError(t, err)
 	body, ok := resp.(api.GetStorageBackends200JSONResponse)
-	require.True(t, ok)
-	list := api.StorageBackendsList(body)
-	require.Len(t, list, 1)
-	backend := list[0]
-	assert.Equal(t, cfg.StorageBackendProvider, backend.Provider)
-	assert.Equal(t, cfg.StorageBackendProduct, backend.StoreProduct)
-	assert.Equal(t, api.StorageBackendsListStoreTypeHttpObjectStore, backend.StoreType)
-	assert.Equal(t, cfg.ObjectStoreRegion, *backend.Region)
-	assert.NotEmpty(t, backend.Id)
+	require.True(t, ok, "expected 200, got %T", resp)
+	raw, err := json.Marshal(body)
+	require.NoError(t, err)
+	return string(raw)
+}
+
+// TC-SB-040: /service/storage-backends body
+func TestGetStorageBackends_ListsDefaultBackendWithIDLabelMetadataAndTags(t *testing.T) {
+	h := handlers.New(nil, testConfig(), nil, nil, nil, nil, nil, nil, testRegistry(newFakeURLs()))
+
+	assert.JSONEq(t, `[{
+		"id": "a6259891-1a49-5ba3-9e0e-4cd9557924ba",
+		"default_storage": true,
+		"label": "minio.eu-west-1:s3:opentams",
+		"provider": "minio",
+		"region": "eu-west-1",
+		"store_product": "s3",
+		"store_type": "http_object_store",
+		"tags": {
+			"_opentams_store_name": "media-prod",
+			"_opentams_endpoint_url": "http://minio:9000"
+		}
+	}]`, storageBackendsJSON(t, h))
+}
+
+// TC-SB-041: no endpoint tag for AWS
+func TestGetStorageBackends_NoEndpointGivesOnlyStoreNameTag(t *testing.T) {
+	reg, err := storagebackend.FromConfig(backendConfig(""), newFakeURLs())
+	require.NoError(t, err)
+	h := handlers.New(nil, testConfig(), nil, nil, nil, nil, nil, nil, reg)
+
+	var items []map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(storageBackendsJSON(t, h)), &items))
+	require.Len(t, items, 1)
+	assert.JSONEq(t, `"524d8b42-4ffc-520a-b4b7-ba3a1910dbea"`, string(items[0]["id"]))
+	assert.JSONEq(t, `{"_opentams_store_name": "media-prod"}`, string(items[0]["tags"]))
+}
+
+// TC-SB-042: default_storage only on the default
+func TestGetStorageBackends_DefaultStorageOnlyOnDefaultAndSortedByID(t *testing.T) {
+	def := &storagebackend.Backend{
+		ID: "b0711402-46af-5066-b0a2-f0188b609931", Label: "def", Provider: "minio",
+		StoreProduct: "s3", StoreType: storagebackend.StoreTypeHTTPObjectStore, URLs: newFakeURLs(),
+	}
+	other := &storagebackend.Backend{
+		ID: "79927663-50ca-5497-8e96-510749db2138", Label: "other", Provider: "minio",
+		StoreProduct: "s3", StoreType: storagebackend.StoreTypeHTTPObjectStore, URLs: newFakeURLs(),
+	}
+	reg, err := storagebackend.NewRegistry(def, other)
+	require.NoError(t, err)
+	h := handlers.New(nil, testConfig(), nil, nil, nil, nil, nil, nil, reg)
+
+	var items []map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(storageBackendsJSON(t, h)), &items))
+	require.Len(t, items, 2)
+	assert.JSONEq(t, `"79927663-50ca-5497-8e96-510749db2138"`, string(items[0]["id"]))
+	assert.NotContains(t, items[0], "default_storage")
+	assert.JSONEq(t, `"b0711402-46af-5066-b0a2-f0188b609931"`, string(items[1]["id"]))
+	assert.JSONEq(t, `true`, string(items[1]["default_storage"]))
+}
+
+// Business logic model 7.1 (Rule A): a nil registry gives an empty list.
+func TestGetStorageBackends_NilRegistryGivesEmptyList(t *testing.T) {
+	assert.JSONEq(t, `[]`, storageBackendsJSON(t, newHandler(testConfig())))
 }
 
 func TestHeadStorageBackends_returns200(t *testing.T) {

@@ -77,12 +77,12 @@ HAVING o.ref_count <> count(s.id);
 
 ## R5. Rows with an unknown storage ID (alert GCUnknownStorage)
 
-**Symptoms.** `opentams_gc_backlog{state="unknown_storage"}` is more than 0.
+**Symptoms.** `opentams_gc_backlog{state="unknown_storage"}` is more than 0. The gauge counts only rows that are released (`ref_count = 0`) or expired. A live object with a different ID is not counted.
 
 **Dashboard view.** `max by (sweep) (opentams_gc_backlog{state="unknown_storage"})`.
 
 **Investigation steps.**
-1. Find the storage IDs:
+1. Find the storage IDs of the rows:
 
    ```sql
    SELECT storage_id, count(*) FROM objects
@@ -91,8 +91,11 @@ HAVING o.ref_count <> count(s.id);
    SELECT storage_id, count(*) FROM allocations GROUP BY storage_id;
    ```
 
-2. Compare them with `OPENTAMS_OBJECT_STORE_ID` of the GC and of the API.
-3. If the value changed, set the old value again on both, or move the bytes and the rows to the new storage ID in one planned operation.
+2. Find the effective ID of the GC and of the API. Read the `storage_id` field of the INFO line `storage backend` in the log of each process. Or run `tamsctl service storage-backends` and read `id`.
+3. If the GC and the API show different IDs, they have different values of `OBJECT_STORE_ENDPOINT`, `OBJECT_STORE_BUCKET`, or `OPENTAMS_OBJECT_STORE_ID`. Give both the same values. Then restart the pods that you changed.
+4. If both show the same ID, and the rows have a different ID, the identity changed after the server wrote the rows. Since the change, the server writes rows with the new ID. Do one of these:
+   - To use the new ID, go to [R8](#r8-change-the-storage-backend-identity), step 1 (decide if the bytes moved).
+   - To go back to the old ID, use the rollback of R8: R8 with `<old-id>` and `<new-id>` exchanged, and `OPENTAMS_OBJECT_STORE_ID=<old-id>` on both. The SQL also moves the rows that the server wrote with the new ID. This is possible only if the old ID is a lowercase UUID and the bytes stayed in place. If it is not (for example `default`), use the new ID.
 
 **Recovery verification.** The gauge is 0 after the next cycle.
 
@@ -135,3 +138,54 @@ HAVING o.ref_count <> count(s.id);
 8. Apply the migration again: `opentams migrate up`.
 
 **Recovery verification.** `schema_migrations` shows `version = 6` and `dirty = false`. The query of step 2 returns `deleting` and `allocations`.
+
+## R8. Change the storage backend identity
+
+**Symptoms.** Planned maintenance. If `OPENTAMS_OBJECT_STORE_ID` is not set, a change of `OBJECT_STORE_ENDPOINT` or `OBJECT_STORE_BUCKET` gives a new storage ID. A change of `OPENTAMS_OBJECT_STORE_ID` also gives a new storage ID ([ADR-0042](../adr/0042-non-presigned-storage-urls-and-storage-backend-identity.md)). This procedure also applies to the upgrade from a version before ADR-0042 if the old ID is not a lowercase UUID, for example `default`. R5 sends you here when the stored IDs differ from the effective ID.
+
+**Dashboard view.** `max by (sweep) (opentams_gc_backlog{state="unknown_storage"})`.
+
+**Investigation steps (procedure).**
+1. Decide if the bytes moved.
+   - If the bytes stayed in place (for example a new host name for the same store), or you copied them to the new store, go to step 2.
+   - If `OPENTAMS_OBJECT_STORE_ID` is not set and the bytes did not move (a new, empty bucket), do not run the SQL. The old rows belong to a store that the server no longer uses. The GC skips them, and their bytes stay in the old bucket. A re-request of an open allocation with the old ID gets 400 `object-wrong-storage`. Deploy the new values to `serve` and `gc`, then go to step 9.
+   - If `OPENTAMS_OBJECT_STORE_ID` is set, a move to a new, empty bucket does not change the ID. Then the GC does not skip the old rows. It sends their deletes to the new bucket and removes the rows, but their bytes stay in the old bucket. Change `OPENTAMS_OBJECT_STORE_ID` together with the bucket, or do not move.
+
+   CAUTION: Do not move to a new, empty bucket while old media must stay readable. The read path uses only the default backend. After the move, old controlled segments get URLs in the new bucket, and the store returns 403 or 404 for them. They stay unreadable until you copy their bytes to the new bucket.
+2. Stop the GC (R6).
+3. Find the new ID. Start the new `serve` in a test environment with the production values, and read the `storage_id` of the INFO line `storage backend`. Or compute it with the rule in ADR-0042.
+4. Set `<old-id>` and `<new-id>`. `<old-id>` is the `storage_id` that the rows have now. For the upgrade from a version before ADR-0042, it is the earlier value of `OPENTAMS_OBJECT_STORE_ID`, or `default` if that variable was not set. Else it is the `storage_id` of the INFO line `storage backend` of the old `serve`. Record it before step 5. This query shows the stored values:
+
+   ```sql
+   SELECT storage_id, count(*) FROM objects     GROUP BY storage_id;
+   SELECT storage_id, count(*) FROM allocations GROUP BY storage_id;
+   ```
+
+   Run this SQL in one transaction:
+
+   ```sql
+   BEGIN;
+   UPDATE objects     SET storage_id = '<new-id>' WHERE storage_id = '<old-id>';
+   UPDATE allocations SET storage_id = '<new-id>' WHERE storage_id = '<old-id>';
+   COMMIT;
+   ```
+
+5. Deploy the new `serve`. Keep the GC stopped (with Helm, keep `gc.replicaCount=0`). Wait until no pod of the old `serve` runs.
+6. Run the SQL of step 4 again. It is idempotent. This run moves the rows that old pods wrote after step 4.
+7. Make sure that no row has the old ID. Both counts must be 0:
+
+   ```sql
+   SELECT (SELECT count(*) FROM objects     WHERE storage_id = '<old-id>') AS objects,
+          (SELECT count(*) FROM allocations WHERE storage_id = '<old-id>') AS allocations;
+   ```
+
+8. Start the GC again with the new values and the previous replica count.
+9. Make sure that the INFO lines `storage backend` of `serve` and of `gc` show the same `storage_id`.
+
+To roll back, use the same steps with `<old-id>` and `<new-id>` exchanged in the SQL.
+
+During steps 5 and 6, a re-request of an allocation that an old pod wrote after step 4 gets 400 `object-wrong-storage`. The client can use a new `object_id`, or send the same request again after step 6.
+
+`serve` and `gc` must have the same values of the three variables. The `extraEnv` of the Helm chart applies to both.
+
+**Recovery verification.** The counts of step 7 are 0. `tamsctl service storage-backends` shows the new `id`. The gauge `opentams_gc_backlog{state="unknown_storage"}` is 0 after the next GC cycle. Exception: on the path of step 1 where the bytes did not move, the old rows keep the old ID. Then the gauge goes above 0 when old rows are released, and the alert `GCUnknownStorage` can fire again. That is expected.

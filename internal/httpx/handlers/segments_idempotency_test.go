@@ -51,7 +51,7 @@ func Test_SCN_HTTP_R7_IdempotencyReplayPreservesProblemDetails(t *testing.T) {
 			}, nil
 		},
 	}
-	h := handlers.New(nil, testConfig(), nil, nil, &fakeSegmentService{}, nil, idem, nil, newFakeObjectStore())
+	h := handlers.New(nil, testConfig(), nil, nil, &fakeSegmentService{}, nil, idem, nil, testRegistry(newFakeURLs()))
 
 	resp, err := h.PostFlowSegments(context.Background(), api.PostFlowSegmentsRequestObject{
 		FlowId: uuidStr(t),

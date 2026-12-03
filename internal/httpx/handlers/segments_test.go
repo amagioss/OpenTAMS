@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -23,7 +24,6 @@ import (
 	"github.com/amagioss/opentams/internal/httpx/handlers"
 	"github.com/amagioss/opentams/internal/idempotency"
 	"github.com/amagioss/opentams/internal/metastore"
-	"github.com/amagioss/opentams/internal/objectstore"
 	"github.com/amagioss/opentams/internal/service/segment"
 	"github.com/amagioss/opentams/internal/timerange"
 	"github.com/amagioss/opentams/pkg/httplog"
@@ -73,12 +73,12 @@ func (f *fakeSegmentService) Delete(ctx context.Context, req domain.DeleteParams
 
 // newSegHandler builds a Handler with a fake segment.Service and idempotency
 // mock. Other dependencies (sources, flows, storage, health) are nil — none
-// of the segment scenarios touch them. A default fake objectstore is wired
-// so controlled segments (len(GetURLs) == 0) survive URL projection
-// without a nil deref; tests that care about projection use
-// newSegHandlerWithObjects.
+// of the segment scenarios touch them. A registry over a default URLs fake
+// is wired so controlled segments (len(GetURLs) == 0) survive URL
+// projection without a nil deref; tests that care about projection use
+// newSegHandlerWithURLs.
 func newSegHandler(svc segment.Service, idem *mockIdempotencyStore) *handlers.Handler {
-	return handlers.New(nil, testConfig(), nil, nil, svc, nil, idem, nil, newFakeObjectStore())
+	return handlers.New(nil, testConfig(), nil, nil, svc, nil, idem, nil, testRegistry(newFakeURLs()))
 }
 
 func uuidStr(t *testing.T) string {
@@ -590,13 +590,11 @@ func freshIdem() *mockIdempotencyStore {
 }
 
 // =============================================================================
-// merged from segments_urls_test.go
+// get_urls projection (BR-SB-40 to BR-SB-48)
 // =============================================================================
 
-// newSegHandlerWithObjects builds a Handler with a fake segment.Service
-// AND a fake objectstore.Store so URL-projection paths can be exercised.
-func newSegHandlerWithObjects(svc *fakeSegmentService, obj objectstore.Store) *handlers.Handler {
-	return handlers.New(nil, testConfig(), nil, nil, svc, nil, freshIdem(), nil, obj)
+func newSegHandlerWithURLs(svc *fakeSegmentService, urls *fakeURLs) *handlers.Handler {
+	return handlers.New(nil, testConfig(), nil, nil, svc, nil, freshIdem(), nil, testRegistry(urls))
 }
 
 // segPageOne returns a SegmentPage with a single item; helper to keep
@@ -623,150 +621,350 @@ func segPageOne(t *testing.T, controlled bool, objectID, tr string, getURLs []do
 	}
 }
 
-// stockBackend is the BackendInfo the fake objectstore stamps for a
-// controlled segment. Matches the testConfig values so the rendered
-// label is deterministic: aws.us-east-1:s3:opentams.
-func stockBackend() objectstore.BackendInfo {
-	return objectstore.BackendInfo{
-		StorageID:    "default",
-		Provider:     "aws",
-		Region:       "us-east-1",
-		StoreProduct: "s3",
+func boolPtr(b bool) *bool { return &b }
+
+// listService returns a fake segment service whose List gives the page.
+func listService(page domain.SegmentPage) *fakeSegmentService {
+	return &fakeSegmentService{
+		list: func(context.Context, domain.ListParams) (domain.SegmentPage, error) { return page, nil },
 	}
 }
 
-// stockURLSet builds the synthetic URL set the fake objectstore returns
-// for a given objectID, matching the S3Store's real layout.
-func stockURLSet(objectID string) objectstore.DownloadURLSet {
-	return objectstore.DownloadURLSet{
-		StorageID:    "default",
-		StorageURI:   "s3://b1/" + objectID,
-		PresignedURL: "https://b1.example/" + objectID + "?sig=x",
-		Backend:      stockBackend(),
+// controlledPage returns a page with one controlled segment per object ID.
+func controlledPage(t *testing.T, objectIDs ...string) domain.SegmentPage {
+	t.Helper()
+	items := make([]domain.Segment, len(objectIDs))
+	for i, id := range objectIDs {
+		items[i] = domain.Segment{ObjectID: id, Timerange: mustTR(t, "["+strconv.Itoa(i)+":0_"+strconv.Itoa(i+1)+":0)")}
 	}
+	return domain.SegmentPage{Items: items, EffectiveLimit: 100}
 }
 
-// ---------------------------------------------------------------------------
-// SCN-HTTP-15a — Controlled, ?presigned absent → both s3:// and HTTPS,
-// label stamped, single GenerateDownloadURL call (no per-form repeat).
-// ---------------------------------------------------------------------------
+// rawEntry is one get_urls entry as raw JSON, keyed by JSON name.
+type rawEntry = map[string]json.RawMessage
 
-func Test_SCN_HTTP_15a_Controlled_PresignedAbsent_BothForms(t *testing.T) {
-	svc := &fakeSegmentService{
-		list: func(_ context.Context, _ domain.ListParams) (domain.SegmentPage, error) {
-			return segPageOne(t, true, "obj-A", "[0:0_10:0)", nil), nil
-		},
-	}
-	obj := newFakeObjectStore()
-	obj.download["obj-A"] = stockURLSet("obj-A")
-	h := newSegHandlerWithObjects(svc, obj)
-
-	resp, err := h.GetFlowSegments(context.Background(), api.GetFlowSegmentsRequestObject{
-		FlowId: uuidStr(t),
-		Params: api.GetFlowSegmentsParams{},
-	})
+// listGetURLs calls GetFlowSegments and returns the raw get_urls entries
+// of each segment, from the JSON encoding of the response body. A segment
+// with no get_urls key gives nil.
+func listGetURLs(t *testing.T, h *handlers.Handler, ctx context.Context, params api.GetFlowSegmentsParams) [][]rawEntry {
+	t.Helper()
+	resp, err := h.GetFlowSegments(ctx, api.GetFlowSegmentsRequestObject{FlowId: uuidStr(t), Params: params})
 	require.NoError(t, err)
 	page, ok := resp.(api.GetFlowSegments200JSONResponse)
 	require.True(t, ok, "expected 200, got %T", resp)
-	require.Len(t, page.Body, 1)
-	require.NotNil(t, page.Body[0].GetUrls)
-	urls := *page.Body[0].GetUrls
-	require.Len(t, urls, 2, "controlled + ?presigned absent → both s3:// and HTTPS")
+	raw, err := json.Marshal(page.Body)
+	require.NoError(t, err)
+	var segs []map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(raw, &segs))
+	out := make([][]rawEntry, len(segs))
+	for i, s := range segs {
+		g, ok := s["get_urls"]
+		if !ok {
+			continue
+		}
+		require.NoError(t, json.Unmarshal(g, &out[i]))
+		require.NotEmpty(t, out[i], "segment %d: get_urls is present but empty", i)
+	}
+	return out
+}
 
-	var sawS3, sawHTTPS bool
-	for _, u := range urls {
-		switch u.Url {
-		case "s3://b1/obj-A":
-			sawS3 = true
-			require.NotNil(t, u.Label)
-			assert.Equal(t, "aws.us-east-1:s3:opentams", *u.Label)
-		case "https://b1.example/obj-A?sig=x":
-			sawHTTPS = true
-			require.NotNil(t, u.Presigned)
-			assert.True(t, *u.Presigned)
-			require.NotNil(t, u.Label)
-			assert.Equal(t, "aws.us-east-1:s3:opentams", *u.Label)
+func entryKeys(e rawEntry) []string {
+	keys := make([]string, 0, len(e))
+	for k := range e {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func entryString(t *testing.T, e rawEntry, key string) string {
+	t.Helper()
+	var s string
+	require.NoError(t, json.Unmarshal(e[key], &s), "key %q", key)
+	return s
+}
+
+// entryKind reports "presigned" for an entry with "presigned": true and
+// "unsigned" for an entry with no presigned key.
+func entryKind(t *testing.T, e rawEntry) string {
+	t.Helper()
+	p, ok := e["presigned"]
+	if !ok {
+		return "unsigned"
+	}
+	require.JSONEq(t, `true`, string(p), "a presigned key must be true")
+	return "presigned"
+}
+
+// wantURL gives the URL that the fake gives for an entry of this kind.
+func wantURL(kind, objectID string) string {
+	if kind == "presigned" {
+		return testObjectBase + objectID + "?X-Amz-Signature=fake"
+	}
+	return testObjectBase + objectID
+}
+
+// TC-SB-060: no filter
+func TestGetFlowSegments_NoFilter_PresignedEntryFirstThenUnsignedObjectURL(t *testing.T) {
+	urls := newFakeURLs()
+	h := newSegHandlerWithURLs(listService(controlledPage(t, testObjectID)), urls)
+
+	segs := listGetURLs(t, h, context.Background(), api.GetFlowSegmentsParams{})
+
+	require.Len(t, segs, 1)
+	require.Len(t, segs[0], 2)
+	presigned, unsigned := segs[0][0], segs[0][1]
+	assert.JSONEq(t, `true`, string(presigned["presigned"]))
+	assert.Equal(t, testObjectBase+testObjectID+"?X-Amz-Signature=fake", entryString(t, presigned, "url"))
+	assert.Contains(t, entryString(t, presigned, "url"), "?")
+	assert.NotContains(t, unsigned, "presigned")
+	assert.Equal(t, testObjectBase+testObjectID, entryString(t, unsigned, "url"))
+	for _, e := range segs[0] {
+		assert.False(t, strings.HasPrefix(entryString(t, e, "url"), "s3://"), "no s3:// entry")
+		assert.Equal(t, testLabel, entryString(t, e, "label"))
+	}
+	assert.Equal(t, int32(1), urls.presignGetCalls.Load())
+}
+
+// TC-SB-061 to TC-SB-068: the example table of BR-SB-41, on a page of 3
+// controlled segments.
+func TestGetFlowSegments_ControlledFilterTable(t *testing.T) {
+	both := []string{"presigned", "unsigned"}
+	cases := []struct {
+		name              string
+		params            api.GetFlowSegmentsParams
+		wantKinds         []string
+		presignPerSegment int32
+	}{
+		// TC-SB-061: presigned=true
+		{"TC-SB-061 presigned=true", api.GetFlowSegmentsParams{Presigned: boolPtr(true)}, []string{"presigned"}, 1},
+		// TC-SB-062: presigned=false
+		{"TC-SB-062 presigned=false", api.GetFlowSegmentsParams{Presigned: boolPtr(false)}, []string{"unsigned"}, 0},
+		// TC-SB-063: accept_get_urls empty
+		{"TC-SB-063 accept_get_urls empty", api.GetFlowSegmentsParams{AcceptGetUrls: strPtr("")}, nil, 0},
+		// TC-SB-064: accept_get_urls with the backend label
+		{"TC-SB-064 accept_get_urls label", api.GetFlowSegmentsParams{AcceptGetUrls: strPtr(testLabel)}, both, 1},
+		// TC-SB-065: accept_get_urls with another label
+		{"TC-SB-065 accept_get_urls my-cdn", api.GetFlowSegmentsParams{AcceptGetUrls: strPtr("my-cdn")}, nil, 0},
+		// TC-SB-066: accept_storage_ids with the backend ID
+		{"TC-SB-066 accept_storage_ids ID", api.GetFlowSegmentsParams{AcceptStorageIds: strPtr(testStorageID)}, both, 1},
+		// TC-SB-067: accept_storage_ids with another ID
+		{"TC-SB-067 accept_storage_ids other", api.GetFlowSegmentsParams{AcceptStorageIds: strPtr("b0711402-46af-5066-b0a2-f0188b609931")}, nil, 0},
+		// TC-SB-068: accept_storage_ids with the backend ID and presigned=false
+		{"TC-SB-068 accept_storage_ids ID presigned=false", api.GetFlowSegmentsParams{AcceptStorageIds: strPtr(testStorageID), Presigned: boolPtr(false)}, []string{"unsigned"}, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			urls := newFakeURLs()
+			h := newSegHandlerWithURLs(listService(controlledPage(t, "obj-1", "obj-2", "obj-3")), urls)
+
+			segs := listGetURLs(t, h, context.Background(), tc.params)
+
+			require.Len(t, segs, 3)
+			for i, entries := range segs {
+				var kinds []string
+				for _, e := range entries {
+					kind := entryKind(t, e)
+					kinds = append(kinds, kind)
+					assert.Equal(t, wantURL(kind, "obj-"+strconv.Itoa(i+1)), entryString(t, e, "url"))
+				}
+				assert.Equal(t, tc.wantKinds, kinds, "segment %d", i)
+			}
+			assert.Equal(t, 3*tc.presignPerSegment, urls.presignGetCalls.Load())
+		})
+	}
+}
+
+// TC-SB-069: presigned=false signs nothing on a page
+func TestGetFlowSegments_PresignedFalse_MakesNoPresignCallForThePage(t *testing.T) {
+	urls := newFakeURLs()
+	h := newSegHandlerWithURLs(listService(controlledPage(t, "obj-1", "obj-2")), urls)
+
+	segs := listGetURLs(t, h, context.Background(), api.GetFlowSegmentsParams{Presigned: boolPtr(false)})
+
+	require.Len(t, segs, 2)
+	assert.Equal(t, int32(0), urls.presignGetCalls.Load())
+}
+
+// TC-SB-070: filters combined on a mixed page
+func TestGetFlowSegments_AcceptGetURLsOnMixedPage_KeepsOnlyMatchingBYOSEntry(t *testing.T) {
+	page := domain.SegmentPage{
+		Items: []domain.Segment{
+			{ObjectID: "ctrl-A", Timerange: mustTR(t, "[0:0_5:0)")},
+			{ObjectID: "byos-B", Timerange: mustTR(t, "[5:0_10:0)"), GetURLs: []domain.GetURL{{URL: "https://cdn.example/b.ts", Label: "my-cdn"}}},
+		},
+		EffectiveLimit: 100,
+	}
+	urls := newFakeURLs()
+	h := newSegHandlerWithURLs(listService(page), urls)
+
+	segs := listGetURLs(t, h, context.Background(), api.GetFlowSegmentsParams{AcceptGetUrls: strPtr("my-cdn")})
+
+	require.Len(t, segs, 2)
+	assert.Nil(t, segs[0], "controlled segment has no get_urls")
+	require.Len(t, segs[1], 1)
+	assert.Equal(t, "https://cdn.example/b.ts", entryString(t, segs[1][0], "url"))
+	assert.Equal(t, int32(0), urls.presignGetCalls.Load())
+}
+
+// TC-SB-071: verbose fields
+func TestGetFlowSegments_VerboseStorage_AddsBackendFieldsToControlledEntries(t *testing.T) {
+	h := newSegHandlerWithURLs(listService(controlledPage(t, testObjectID)), newFakeURLs())
+
+	segs := listGetURLs(t, h, context.Background(), api.GetFlowSegmentsParams{VerboseStorage: boolPtr(true)})
+
+	require.Len(t, segs, 1)
+	require.Len(t, segs[0], 2)
+	shared := `
+		"label": "minio.eu-west-1:s3:opentams",
+		"storage_id": "a6259891-1a49-5ba3-9e0e-4cd9557924ba",
+		"provider": "minio",
+		"region": "eu-west-1",
+		"store_type": "http_object_store",
+		"store_product": "s3",
+		"tags": {
+			"_opentams_store_name": "media-prod",
+			"_opentams_endpoint_url": "http://minio:9000"
+		}`
+	presigned, err := json.Marshal(segs[0][0])
+	require.NoError(t, err)
+	unsigned, err := json.Marshal(segs[0][1])
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"url": "`+testObjectBase+testObjectID+`?X-Amz-Signature=fake", "presigned": true,`+shared+`}`, string(presigned))
+	assert.JSONEq(t, `{"url": "`+testObjectBase+testObjectID+`",`+shared+`}`, string(unsigned))
+}
+
+// TC-SB-072: non-verbose fields
+func TestGetFlowSegments_NotVerbose_ControlledEntriesHaveOnlyURLLabelPresigned(t *testing.T) {
+	h := newSegHandlerWithURLs(listService(controlledPage(t, testObjectID)), newFakeURLs())
+
+	segs := listGetURLs(t, h, context.Background(), api.GetFlowSegmentsParams{})
+
+	require.Len(t, segs, 1)
+	require.Len(t, segs[0], 2)
+	assert.Equal(t, []string{"label", "presigned", "url"}, entryKeys(segs[0][0]))
+	assert.Equal(t, []string{"label", "url"}, entryKeys(segs[0][1]))
+}
+
+// TC-SB-073: BYOS entries
+func TestGetFlowSegments_BYOSEntries_ControlledFalseAndFilters(t *testing.T) {
+	stored := []domain.GetURL{
+		{URL: "https://cdn.example/o.ts", Label: "my-cdn"},
+		{URL: "https://other.example/o.ts"},
+	}
+	run := func(t *testing.T, params api.GetFlowSegmentsParams) []rawEntry {
+		t.Helper()
+		urls := newFakeURLs()
+		h := newSegHandlerWithURLs(listService(segPageOne(t, false, "obj-A", "[0:0_10:0)", stored)), urls)
+		segs := listGetURLs(t, h, context.Background(), params)
+		require.Len(t, segs, 1)
+		assert.Equal(t, int32(0), urls.presignGetCalls.Load())
+		return segs[0]
+	}
+	assertBothEntries := func(t *testing.T, entries []rawEntry) {
+		t.Helper()
+		require.Len(t, entries, 2)
+		assert.Equal(t, []string{"controlled", "label", "url"}, entryKeys(entries[0]))
+		assert.Equal(t, []string{"controlled", "url"}, entryKeys(entries[1]))
+		for _, e := range entries {
+			assert.JSONEq(t, `false`, string(e["controlled"]))
 		}
 	}
-	assert.True(t, sawS3, "missing s3:// entry")
-	assert.True(t, sawHTTPS, "missing https entry")
-	assert.Equal(t, int32(1), obj.generateDownloadCnt.Load(),
-		"GenerateDownloadURL must be called once per controlled segment")
+
+	t.Run("no filter", func(t *testing.T) {
+		assertBothEntries(t, run(t, api.GetFlowSegmentsParams{}))
+	})
+	t.Run("presigned=true", func(t *testing.T) {
+		assert.Nil(t, run(t, api.GetFlowSegmentsParams{Presigned: boolPtr(true)}))
+	})
+	t.Run("accept_get_urls=my-cdn", func(t *testing.T) {
+		entries := run(t, api.GetFlowSegmentsParams{AcceptGetUrls: strPtr("my-cdn")})
+		require.Len(t, entries, 1)
+		assert.Equal(t, "https://cdn.example/o.ts", entryString(t, entries[0], "url"))
+	})
+	t.Run("accept_storage_ids=registry ID", func(t *testing.T) {
+		assert.Nil(t, run(t, api.GetFlowSegmentsParams{AcceptStorageIds: strPtr(testStorageID)}))
+	})
+	t.Run("verbose_storage=true", func(t *testing.T) {
+		assertBothEntries(t, run(t, api.GetFlowSegmentsParams{VerboseStorage: boolPtr(true)}))
+	})
 }
 
-// ---------------------------------------------------------------------------
-// SCN-HTTP-15b — Controlled, ?presigned=true → HTTPS only, signing called.
-// ---------------------------------------------------------------------------
-
-func Test_SCN_HTTP_15b_Controlled_PresignedTrue_HTTPSOnly(t *testing.T) {
-	svc := &fakeSegmentService{
-		list: func(_ context.Context, _ domain.ListParams) (domain.SegmentPage, error) {
-			return segPageOne(t, true, "obj-A", "[0:0_10:0)", nil), nil
-		},
+// TC-SB-075: signature error
+func TestGetFlowSegments_PresignError_DropsOnlyPresignedEntryAndWarnsOnce(t *testing.T) {
+	// Each object ID gets its own error, so the WARN line shows which one it carries.
+	failFor := func(id string) func(string) error {
+		return func(objectID string) error {
+			if id == "" || objectID == id {
+				return errors.New("sign failed for " + objectID)
+			}
+			return nil
+		}
 	}
-	obj := newFakeObjectStore()
-	obj.download["obj-A"] = stockURLSet("obj-A")
-	h := newSegHandlerWithObjects(svc, obj)
+	assertWarn := func(t *testing.T, warns []observer.LoggedEntry, failedSegments int64, objectID string) {
+		t.Helper()
+		require.Len(t, warns, 1)
+		assert.Equal(t, zapcore.WarnLevel, warns[0].Level)
+		fm := warns[0].ContextMap()
+		assert.Equal(t, failedSegments, fm["failed_segments"])
+		assert.Equal(t, objectID, fm["object_id"])
+		assert.Equal(t, "sign failed for "+objectID, fm["error"])
+	}
+	run := func(t *testing.T, urls *fakeURLs, page domain.SegmentPage, params api.GetFlowSegmentsParams) ([][]rawEntry, []observer.LoggedEntry) {
+		t.Helper()
+		core, logs := observer.New(zap.DebugLevel)
+		h := handlers.New(zap.New(core), testConfig(), nil, nil, listService(page), nil, freshIdem(), nil, testRegistry(urls))
+		segs := listGetURLs(t, h, context.Background(), params)
+		return segs, logs.FilterMessage("URL projection: presign failed").All()
+	}
 
-	tr := true
-	resp, err := h.GetFlowSegments(context.Background(), api.GetFlowSegmentsRequestObject{
-		FlowId: uuidStr(t),
-		Params: api.GetFlowSegmentsParams{Presigned: &tr},
+	t.Run("no filter", func(t *testing.T) {
+		urls := newFakeURLs()
+		urls.presignGetErr = failFor(testObjectID)
+		segs, warns := run(t, urls, controlledPage(t, testObjectID, "obj-2"), api.GetFlowSegmentsParams{})
+
+		require.Len(t, segs, 2)
+		require.Len(t, segs[0], 1)
+		assert.Equal(t, "unsigned", entryKind(t, segs[0][0]))
+		assert.Equal(t, testObjectBase+testObjectID, entryString(t, segs[0][0], "url"))
+		require.Len(t, segs[1], 2)
+		assertWarn(t, warns, 1, testObjectID)
 	})
-	require.NoError(t, err)
-	page, ok := resp.(api.GetFlowSegments200JSONResponse)
-	require.True(t, ok)
-	require.Len(t, page.Body, 1)
-	require.NotNil(t, page.Body[0].GetUrls)
-	urls := *page.Body[0].GetUrls
-	require.Len(t, urls, 1, "?presigned=true → HTTPS entry only")
-	assert.Equal(t, "https://b1.example/obj-A?sig=x", urls[0].Url)
-	require.NotNil(t, urls[0].Presigned)
-	assert.True(t, *urls[0].Presigned)
-	assert.Equal(t, int32(1), obj.signCallCnt.Load(),
-		"?presigned=true must compute the signed URL")
+	t.Run("presigned=true", func(t *testing.T) {
+		urls := newFakeURLs()
+		urls.presignGetErr = failFor(testObjectID)
+		segs, warns := run(t, urls, controlledPage(t, testObjectID, "obj-2"), api.GetFlowSegmentsParams{Presigned: boolPtr(true)})
+
+		require.Len(t, segs, 2)
+		assert.Nil(t, segs[0], "failed segment has no get_urls")
+		require.Len(t, segs[1], 1)
+		assert.Equal(t, "presigned", entryKind(t, segs[1][0]))
+		assertWarn(t, warns, 1, testObjectID)
+	})
+	t.Run("each segment fails", func(t *testing.T) {
+		urls := newFakeURLs()
+		urls.presignGetErr = failFor("")
+		_, warns := run(t, urls, controlledPage(t, "obj-1", "obj-2", "obj-3"), api.GetFlowSegmentsParams{})
+
+		assertWarn(t, warns, 3, "obj-1")
+	})
 }
 
-// ---------------------------------------------------------------------------
-// SCN-HTTP-15c — Controlled, ?presigned=false → s3:// only, NO signing call
-// (REQ-HTTP-22 short-circuit).
-// ---------------------------------------------------------------------------
+// TC-SB-077: a nil registry and a BYOS page
+func TestGetFlowSegments_NilRegistryWithBYOSPage_Returns200(t *testing.T) {
+	stored := []domain.GetURL{{URL: "https://cdn.example/o.ts", Label: "my-cdn"}}
+	h := handlers.New(nil, testConfig(), nil, nil, listService(segPageOne(t, false, "obj-A", "[0:0_10:0)", stored)), nil, freshIdem(), nil, nil)
 
-func Test_SCN_HTTP_15c_Controlled_PresignedFalse_NoSigning(t *testing.T) {
-	svc := &fakeSegmentService{
-		list: func(_ context.Context, _ domain.ListParams) (domain.SegmentPage, error) {
-			return segPageOne(t, true, "obj-A", "[0:0_10:0)", nil), nil
-		},
-	}
-	obj := newFakeObjectStore()
-	obj.download["obj-A"] = stockURLSet("obj-A")
-	h := newSegHandlerWithObjects(svc, obj)
+	segs := listGetURLs(t, h, context.Background(), api.GetFlowSegmentsParams{})
 
-	fl := false
-	resp, err := h.GetFlowSegments(context.Background(), api.GetFlowSegmentsRequestObject{
-		FlowId: uuidStr(t),
-		Params: api.GetFlowSegmentsParams{Presigned: &fl},
-	})
-	require.NoError(t, err)
-	page, ok := resp.(api.GetFlowSegments200JSONResponse)
-	require.True(t, ok)
-	require.Len(t, page.Body, 1)
-	require.NotNil(t, page.Body[0].GetUrls)
-	urls := *page.Body[0].GetUrls
-	require.Len(t, urls, 1, "?presigned=false → s3:// entry only")
-	assert.Equal(t, "s3://b1/obj-A", urls[0].Url)
-	// Schema default for presigned is false; entry SHOULD NOT explicitly
-	// stamp it (omission matches the s3:// default).
-	if urls[0].Presigned != nil {
-		assert.False(t, *urls[0].Presigned, "s3:// entry must not claim presigned=true")
-	}
-	assert.Equal(t, int32(0), obj.signCallCnt.Load(),
-		"?presigned=false MUST short-circuit signing (REQ-HTTP-22)")
+	require.Len(t, segs, 1)
+	require.Len(t, segs[0], 1)
+	assert.JSONEq(t, `false`, string(segs[0][0]["controlled"]))
 }
 
 // ---------------------------------------------------------------------------
 // SCN-HTTP-15d — BYOS segment (Controlled=false): stored entries returned
-// verbatim with controlled:false stamped explicitly. No objectstore call.
+// verbatim with controlled:false stamped explicitly. No presign call.
 // ---------------------------------------------------------------------------
 
 func Test_SCN_HTTP_15d_BYOS_StoredEntriesVerbatim(t *testing.T) {
@@ -779,8 +977,8 @@ func Test_SCN_HTTP_15d_BYOS_StoredEntriesVerbatim(t *testing.T) {
 			return segPageOne(t, false, "obj-A", "[0:0_10:0)", stored), nil
 		},
 	}
-	obj := newFakeObjectStore()
-	h := newSegHandlerWithObjects(svc, obj)
+	urls := newFakeURLs()
+	h := newSegHandlerWithURLs(svc, urls)
 
 	resp, err := h.GetFlowSegments(context.Background(), api.GetFlowSegmentsRequestObject{
 		FlowId: uuidStr(t),
@@ -791,19 +989,19 @@ func Test_SCN_HTTP_15d_BYOS_StoredEntriesVerbatim(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, page.Body, 1)
 	require.NotNil(t, page.Body[0].GetUrls)
-	urls := *page.Body[0].GetUrls
-	require.Len(t, urls, 2, "BYOS preserves both stored entries")
-	for _, u := range urls {
+	got := *page.Body[0].GetUrls
+	require.Len(t, got, 2, "BYOS preserves both stored entries")
+	for _, u := range got {
 		require.NotNil(t, u.Controlled, "BYOS entries MUST stamp controlled:false explicitly")
 		assert.False(t, *u.Controlled)
 	}
-	assert.Equal(t, int32(0), obj.generateDownloadCnt.Load(),
-		"BYOS segments MUST NOT call objectstore.GenerateDownloadURL")
+	assert.Equal(t, int32(0), urls.presignGetCalls.Load(),
+		"BYOS segments MUST NOT call PresignGetURL")
 }
 
 // ---------------------------------------------------------------------------
 // SCN-HTTP-15e — Mixed page: controlled and BYOS in the same response.
-// Controlled invokes the objectstore exactly once; BYOS does not.
+// Each controlled segment gets one presign call; BYOS gets none.
 // ---------------------------------------------------------------------------
 
 func Test_SCN_HTTP_15e_MixedPage_PerSegmentBranching(t *testing.T) {
@@ -820,10 +1018,8 @@ func Test_SCN_HTTP_15e_MixedPage_PerSegmentBranching(t *testing.T) {
 			}, nil
 		},
 	}
-	obj := newFakeObjectStore()
-	obj.download["ctrl-A"] = stockURLSet("ctrl-A")
-	obj.download["ctrl-C"] = stockURLSet("ctrl-C")
-	h := newSegHandlerWithObjects(svc, obj)
+	urls := newFakeURLs()
+	h := newSegHandlerWithURLs(svc, urls)
 
 	resp, err := h.GetFlowSegments(context.Background(), api.GetFlowSegmentsRequestObject{
 		FlowId: uuidStr(t),
@@ -833,7 +1029,7 @@ func Test_SCN_HTTP_15e_MixedPage_PerSegmentBranching(t *testing.T) {
 	page, ok := resp.(api.GetFlowSegments200JSONResponse)
 	require.True(t, ok)
 	require.Len(t, page.Body, 3)
-	// Controlled segments: 2 entries each (s3+HTTPS).
+	// Controlled segments: 2 entries each (presigned + unsigned).
 	require.NotNil(t, page.Body[0].GetUrls)
 	assert.Len(t, *page.Body[0].GetUrls, 2)
 	// BYOS segment: 1 stored entry verbatim.
@@ -841,14 +1037,14 @@ func Test_SCN_HTTP_15e_MixedPage_PerSegmentBranching(t *testing.T) {
 	assert.Len(t, *page.Body[1].GetUrls, 1)
 	require.NotNil(t, page.Body[2].GetUrls)
 	assert.Len(t, *page.Body[2].GetUrls, 2)
-	assert.Equal(t, int32(2), obj.generateDownloadCnt.Load(),
-		"GenerateDownloadURL called once per controlled segment, never for BYOS")
+	assert.Equal(t, int32(2), urls.presignGetCalls.Load(),
+		"PresignGetURL called once per controlled segment, never for BYOS")
 }
 
 // ---------------------------------------------------------------------------
 // SCN-HTTP-19 — Service stays objectstore-free: with zero controlled
-// segments, the handler does not invoke the objectstore at all
-// (REQ-HTTP-20). Combined with SCN-HTTP-15d, this proves the layering.
+// segments, the handler signs no URL (REQ-HTTP-20). Combined with
+// SCN-HTTP-15d, this proves the layering.
 // ---------------------------------------------------------------------------
 
 func Test_SCN_HTTP_19_ServiceLayerFreeOfObjectstore(t *testing.T) {
@@ -858,16 +1054,16 @@ func Test_SCN_HTTP_19_ServiceLayerFreeOfObjectstore(t *testing.T) {
 			return segPageOne(t, false, "obj-A", "[0:0_10:0)", stored), nil
 		},
 	}
-	obj := newFakeObjectStore()
-	h := newSegHandlerWithObjects(svc, obj)
+	urls := newFakeURLs()
+	h := newSegHandlerWithURLs(svc, urls)
 
 	_, err := h.GetFlowSegments(context.Background(), api.GetFlowSegmentsRequestObject{
 		FlowId: uuidStr(t),
 		Params: api.GetFlowSegmentsParams{},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, int32(0), obj.generateDownloadCnt.Load(),
-		"BYOS-only listing must not touch the objectstore (REQ-HTTP-20 layering)")
+	assert.Equal(t, int32(0), urls.presignGetCalls.Load(),
+		"BYOS-only listing must not sign a URL (REQ-HTTP-20 layering)")
 	assert.Equal(t, 1, svc.listCalls, "service must be called exactly once")
 }
 
@@ -1245,26 +1441,10 @@ func Test_SCN_HTTP_36_NoBackendMetadataMetastoreLookup(t *testing.T) {
 		},
 	}
 
-	objStore := newFakeObjectStore()
-	for i := 0; i < n; i++ {
-		oid := "obj-36-" + strconv.Itoa(i)
-		objStore.download[oid] = objectstore.DownloadURLSet{
-			StorageID:    "default",
-			StorageURI:   "s3://bucket/" + oid,
-			PresignedURL: "https://example.com/" + oid + "?sig=x",
-			Backend: objectstore.BackendInfo{
-				StorageID:    "default",
-				Provider:     "aws",
-				Region:       "us-east-1",
-				StoreProduct: "s3",
-			},
-		}
-	}
-
-	// Wire a Handler with the segment service AND the recording
-	// objectstore. URL projection runs on every controlled segment, so
-	// we expect exactly n GenerateDownloadURL calls.
-	h := newSegHandlerWithObjects(svc, objStore)
+	// URL projection runs on every controlled segment, so we expect
+	// exactly n PresignGetURL calls.
+	urls := newFakeURLs()
+	h := newSegHandlerWithURLs(svc, urls)
 
 	resp, err := h.GetFlowSegments(context.Background(), api.GetFlowSegmentsRequestObject{
 		FlowId: uuidStr(t),
@@ -1279,10 +1459,10 @@ func Test_SCN_HTTP_36_NoBackendMetadataMetastoreLookup(t *testing.T) {
 	assert.Equal(t, 1, svc.listCalls,
 		"service.List MUST be called exactly once — handler MUST NOT loop per-segment")
 
-	// 100 GenerateDownloadURL calls — one per controlled segment, no
+	// 100 PresignGetURL calls — one per controlled segment, no
 	// extra calls smuggled in by a backend-metadata lookup.
-	assert.Equal(t, int32(n), objStore.generateDownloadCnt.Load(),
-		"objectstore.GenerateDownloadURL MUST be called exactly once per controlled segment")
+	assert.Equal(t, int32(n), urls.presignGetCalls.Load(),
+		"PresignGetURL MUST be called exactly once per controlled segment")
 
 	// Compile-time assertion of the spec's primary proof: the
 	// metastore.Store interface MUST NOT carry a backend-metadata

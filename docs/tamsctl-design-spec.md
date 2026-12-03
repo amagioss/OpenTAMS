@@ -90,6 +90,9 @@ tamsctl segment get      --flow-id [--timerange --object-id --reverse-order --ve
                           --include-object-timerange --limit --page-token]
 
 tamsctl storage create --flow-id (--limit N | --object-id a --object-id b ...)  # exactly one
+                       [--storage-id <uuid> --presigned[=true|false]]
+
+tamsctl service storage-backends                 # JSON by default; -o table
 
 tamsctl source get [--label --format --tag name=value... --tags-exist a,b --limit --page-token --all]
 
@@ -100,12 +103,16 @@ The command tree above is grouped by resource for reference. The typical media
 lifecycle threads through it in this order:
 
 1. `flow create` — define the flow (and its source).
-2. `storage create` — allocate object ids + presigned PUT URLs for the bytes.
+2. `storage create` — allocate object ids + PUT URLs for the bytes. The URLs
+   are presigned unless you give `--presigned=false`. With `--presigned=false`,
+   the client uploads with its own store credentials.
 3. *(external)* `PUT` the media to each `put_url` — uploads go straight to the
-   object store, not through OpenTAMS; set `Content-Type` to the flow codec.
+   object store, not through OpenTAMS; set `Content-Type` to `put_url.content-type`
+   (the flow codec). The presigned URL signs only the host, so the store does not
+   enforce this value.
 4. `segment register` — bind each uploaded `object_id` to a timerange on the flow.
 5. `segment get --timerange` — read the flow's media back by time (add
-   `--presigned --accept-get-urls https` for download URLs).
+   `--presigned=true` for presigned download URLs only).
 
 `version` prints build metadata (`version`/`commit`/`date` injected via
 `-ldflags` by `make build-cli`, defaulting to `dev`/`none`/`unknown` for plain
@@ -113,7 +120,18 @@ lifecycle threads through it in this order:
 a structured object only when `-o json`/`-o yaml` is explicitly passed.
 
 `storage create` enforces exactly-one-of `--limit`/`--object-id` before any
-network call.
+network call. It also rejects a `--storage-id` that is not a UUID before any
+network call. Without `--storage-id`, the request has no `storage_id`, and the
+server uses the default backend. Without `--presigned`, the request has no
+`presigned` field, and the server default is presigned.
+
+`segment get` sends `presigned`, `accept_get_urls`, and `accept_storage_ids`
+only when the user gives the flag. `--accept-get-urls ""` sends an empty
+`accept_get_urls`, which returns no `get_urls`. An empty
+`--accept-storage-ids` goes to the server, which returns 400.
+
+`service storage-backends` prints the storage backends of the service. Use its
+`id` as the value of `--storage-id` and `--accept-storage-ids`.
 
 Flag-naming convention: repeatable `StringArray` flags (one value per
 occurrence, no comma splitting) are **singular** — `--object-id`, `--tag`,
@@ -134,6 +152,7 @@ already carries the version prefix).
 | segment delete          | DELETE | /flows/{flowId}/segments     |
 | segment get             | GET    | /flows/{flowId}/segments     |
 | storage create          | POST   | /flows/{flowId}/storage      |
+| service storage-backends| GET    | /service/storage-backends    |
 | source get              | GET    | /sources                     |
 
 

@@ -6,11 +6,11 @@
 
 | Group | Operations | Services/Stores |
 |---|---|---|
-| Root + Service info | 6 (HeadRoot, GetRoot, HeadService, GetService, HeadStorageBackends, GetStorageBackends) | `*config.Config` |
+| Root + Service info | 6 (HeadRoot, GetRoot, HeadService, GetService, HeadStorageBackends, GetStorageBackends) | `*config.Config`, `*storagebackend.Registry` (through `storageBackendList`) |
 | Sources | 18 (List, Get, tags/description/label CRUD + HEAD variants) | `metastore.SourceStore` |
 | Flows CRUD | 4 (HeadFlows, GetFlows, HeadFlow, GetFlow, PutFlow, DeleteFlow) | `flow.FlowService` |
 | Flow sub-resources | 26 (tags, description, label, read_only, flow_collection, max_bit_rate, avg_bit_rate — each HEAD+GET+PUT+DELETE) | `flow.FlowService` |
-| Segments | 6 (HeadFlowSegments, GetFlowSegments, PostFlowSegments, DeleteFlowSegments) | `segment.Service`, `idempotency.Store`, `objectstore.Store` |
+| Segments | 6 (HeadFlowSegments, GetFlowSegments, PostFlowSegments, DeleteFlowSegments) | `segment.Service`, `idempotency.Store`, `*storagebackend.Registry` |
 | Storage | 1 (PostFlowStorage) | `storage.StorageService` |
 | Flow delete requests | 4 (HeadFlowDeleteRequests, GetFlowDeleteRequests, HeadFlowDeleteRequest, GetFlowDeleteRequest) | stub — Phase 1 always 204 sync |
 
@@ -26,14 +26,21 @@ type Handler struct {
     storage     storage.StorageService
     idempotency idempotencyStore
     health      health.Checker
-    objects     objectstore.Store
+    backends    *storagebackend.Registry
+
+    views              map[string]backendView
+    storageBackendList api.StorageBackendsList
 }
 ```
 
 `idempotencyStore` is a handler-local interface rather than `idempotency.Store`, so
-the segments tests can substitute a fake without a database. `objects` is present
-for one reason only — synthesising `get_urls` on the read path (see below); no
-handler writes to the object store.
+the segments tests can substitute a fake without a database.
+
+`backends` gives the URLs of each storage backend. The read path uses it to
+make the controlled `get_urls` (see below). No handler writes to the object store.
+`New` computes `views` and `storageBackendList` one time from `backends`.
+`views` holds the shared field values of the controlled `get_urls` entries for
+each backend. `GetStorageBackends` returns `storageBackendList` without a change.
 
 No SourceService needed — SourceStore already has all operations. No business logic beyond CRUD for sources.
 
@@ -133,22 +140,20 @@ batch in front of the service.
 
 ### BR-HTTP-05 — GET `get_urls` projection
 
-The service stores only what a client supplied; the reader-facing `get_urls` array
-is built here, per segment, from the segment's own shape:
+The service stores only what a client supplied. The handler builds the reader-facing
+`get_urls` array for each segment, from the shape of the segment:
 
-- **Controlled** (`len(seg.GetURLs) == 0`) — the handler asks the object store for a
-  download URL set and emits a storage-URI entry and an HTTPS entry.
-- **BYOS** (`len(seg.GetURLs) > 0`) — the stored entries are emitted as they were
-  supplied.
+- **Controlled** (`len(seg.GetURLs) == 0`) — the handler uses the default backend of
+  the storage backend registry. It emits a presigned entry (`PresignGetURL`) and an
+  unsigned entry (`ObjectURL`), presigned first.
+- **BYOS** (`len(seg.GetURLs) > 0`) — the handler emits the stored entries, each with
+  `controlled: false`.
 
-Each controlled entry is labelled `<provider>.<region>:<store_product>:opentams`
-from the deployment's single `objectstore.BackendInfo`, so a client can tell which
-backend served a URL without a second lookup. Phase 1 ships exactly one backend;
-the label format is already multi-backend-shaped.
-
-`?presigned` filters the result on both paths: `true` keeps only the signed HTTPS
-entry, `false` keeps only the unsigned one and short-circuits signing so no
-needless request is made to the object store.
+`presigned`, `accept_get_urls`, `accept_storage_ids`, and `verbose_storage` filter and
+shape the entries. The handler signs a URL only if the response keeps it. A signature
+error removes only the presigned entry of that segment, and the request writes at most
+one WARN line. The rules are BR-SB-40 to BR-SB-48 in
+[storage backend ID and non-presigned URLs](../../storage-backend-id-and-non-presigned-urls/functional-design/business-rules.md#get_urls-projection-get-flowsflowidsegments).
 
 This inversion — storage-agnostic service, URL-owning handler — is deliberate. It
 keeps presigning, backend identity, and query-parameter policy in one layer and out

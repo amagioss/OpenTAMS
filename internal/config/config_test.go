@@ -748,15 +748,4 @@ func TestLoad_GCDefaults(t *testing.T) {
 	if cfg.GCAllocationGrace != 5*time.Minute {
 		t.Errorf("GCAllocationGrace = %v, want 5m", cfg.GCAllocationGrace)
 	}
-	if cfg.ObjectStoreID != "default" {
-		t.Errorf("ObjectStoreID = %q, want default", cfg.ObjectStoreID)
-	}
-}
-
-// TC-GC-155: The storage ID setting
-func TestLoad_ObjectStoreID(t *testing.T) {
-	cfg := assertLoadAccepts(t, "OPENTAMS_OBJECT_STORE_ID", "store-b")
-	if cfg.ObjectStoreID != "store-b" {
-		t.Errorf("ObjectStoreID = %q, want store-b", cfg.ObjectStoreID)
-	}
 }

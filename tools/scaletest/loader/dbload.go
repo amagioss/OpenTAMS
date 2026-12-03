@@ -10,6 +10,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/amagioss/opentams/tools/scaletest/dataset"
+	"github.com/amagioss/opentams/tools/scaletest/dbenv"
 )
 
 // LoadOptions controls the bulk-load behaviour. Zero values are
@@ -42,6 +43,11 @@ type LoadOptions struct {
 	// Only `segments` is parallelised; the other tables are small
 	// enough that the goroutine plumbing would cost more than it saves.
 	Workers int64
+
+	// StorageID is the storage_id of every loaded object. Load rejects an
+	// empty value. Use the storage ID of the server and GC under test, so
+	// sweep 1 can delete the released loaded objects (BR-GC-30, scale case S3).
+	StorageID string
 }
 
 // defaultChunkSize is what bounds WAL accumulation per transaction. At
@@ -76,6 +82,9 @@ const defaultChunkSize int64 = 1_000_000
 // generator with the same seed and a higher start offset (not yet
 // implemented; tracked as a follow-up).
 func Load(ctx context.Context, pool *pgxpool.Pool, plan dataset.Plan, seed uint64, opts LoadOptions) error {
+	if err := dbenv.CheckStorageID(opts.StorageID); err != nil {
+		return err
+	}
 	if opts.ChunkSize <= 0 {
 		opts.ChunkSize = defaultChunkSize
 	}
@@ -303,11 +312,6 @@ func copyFlowCollection(ctx context.Context, pool *pgxpool.Pool, g *dataset.Gen,
 	return nil
 }
 
-// loadedStorageID is the storage ID of every loaded object. It equals the
-// server's default storage ID, so sweep 1 can delete the released loaded
-// objects (BR-GC-30, scale case S3).
-const loadedStorageID = "default"
-
 func copyObjects(ctx context.Context, pool *pgxpool.Pool, g *dataset.Gen, opts LoadOptions) error {
 	if g.Plan().ObjectsCount == 0 {
 		return nil
@@ -322,7 +326,7 @@ func copyObjects(ctx context.Context, pool *pgxpool.Pool, g *dataset.Gen, opts L
 	it := g.Objects()
 	var done int64
 	for {
-		src := &objectCopySource{it: it, limit: opts.ChunkSize}
+		src := &objectCopySource{it: it, limit: opts.ChunkSize, storageID: opts.StorageID}
 		n, err := conn.Conn().CopyFrom(ctx, pgx.Identifier{"objects"}, cols, src)
 		if err != nil {
 			return fmt.Errorf("objects: copy: %w", err)
@@ -520,6 +524,7 @@ type objectCopySource struct {
 	n         int64
 	limit     int64
 	exhausted bool
+	storageID string
 }
 
 func (s *objectCopySource) Next() bool {
@@ -535,7 +540,7 @@ func (s *objectCopySource) Next() bool {
 }
 func (s *objectCopySource) Values() ([]any, error) {
 	r := s.it.Row()
-	return []any{r.ID, r.RefCount, r.Deleting, loadedStorageID}, nil
+	return []any{r.ID, r.RefCount, r.Deleting, s.storageID}, nil
 }
 func (s *objectCopySource) Err() error { return nil }
 

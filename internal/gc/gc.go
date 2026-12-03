@@ -22,7 +22,7 @@ type Config struct {
 	PollInterval    time.Duration // GC_POLL_INTERVAL, default 15m
 	BatchSize       int           // GC_BATCH_SIZE, default 1000, range 1..1000
 	AllocationGrace time.Duration // GC_ALLOCATION_GRACE, default 5m
-	StorageID       string        // OPENTAMS_OBJECT_STORE_ID, default "default"
+	StorageID       string        // effective ID of the default backend (BR-SB-01)
 }
 
 const (

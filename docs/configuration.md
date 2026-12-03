@@ -49,15 +49,21 @@ Schema migrations are applied via `opentams migrate up` (or [`golang-migrate`](h
 
 | Variable | Default | Required | Description |
 |---|---|---|---|
-| `OBJECT_STORE_BUCKET` | (empty) | **Yes** | Bucket name. OpenTAMS does not create the bucket; it must exist. Required in all modes. |
+| `OBJECT_STORE_BUCKET` | (empty) | **Yes** | Bucket name. OpenTAMS does not create the bucket; it must exist. Required in all modes. If `OPENTAMS_OBJECT_STORE_ID` is not set, a change gives a new storage ID. See [runbook R8](runbooks/gc.md#r8-change-the-storage-backend-identity). |
 | `OBJECT_STORE_REGION` | (empty) | **Yes** | Region for SigV4 signing. For non-AWS S3-compatible stores (MinIO, Ceph, GCS-via-S3) any non-empty string works; `us-east-1` is conventional. Required in all modes. |
-| `OBJECT_STORE_ENDPOINT` | (empty) | No | Override URL for non-AWS endpoints (`http://minio:9000`, etc.). Leave empty for AWS S3. |
+| `OBJECT_STORE_ENDPOINT` | (empty) | No | Override URL for non-AWS endpoints (for example `http://minio:9000`). Leave empty for AWS S3. It must be an absolute `http` or `https` URL with a host and an optional port, and no path, query, fragment, or user information. Else startup stops. OpenTAMS uses the normalised form: lowercase, no default port, no trailing `/`. It is the only supported way to use a store that is not AWS S3. If it is empty, an AWS SDK endpoint setting (`AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3`, or `endpoint_url` in the AWS config file) gives a WARN at startup. The storage ID and the tags ignore that setting. If `OPENTAMS_OBJECT_STORE_ID` is not set, a change gives a new storage ID. See [runbook R8](runbooks/gc.md#r8-change-the-storage-backend-identity). |
 | `OBJECT_STORE_ACCESS_KEY_ID` | (empty) | No (pair) | Access key. **Both-or-neither pair with `OBJECT_STORE_SECRET_ACCESS_KEY`** — supplying exactly one is a startup error. Both can be left empty for workloads using IAM instance-profile or IRSA (EKS) credentials, in which case the AWS SDK's default credential chain takes over. |
 | `OBJECT_STORE_SECRET_ACCESS_KEY` | (empty) | No (pair) | Secret key. **Both-or-neither pair with `OBJECT_STORE_ACCESS_KEY_ID`.** Same IRSA/instance-profile escape hatch as above. |
 | `OBJECT_STORE_PRESIGN_EXPIRY` | `1h` | No | Presigned URL TTL handed out by `POST /flows/{flowId}/storage`. It is also the lifetime of an allocation, and `GET /service` advertises it as `min_object_timeout` and `min_presigned_url_timeout`. Must be at least `300s`; a smaller value is a startup error. Longer = more retry tolerance, shorter = tighter security posture. |
-| `OPENTAMS_OBJECT_STORE_ID` | `default` | No | Storage ID of the controlled object store. `serve` writes it on each allocation and each controlled object row; `gc` deletes bytes only for rows with this storage ID. Set the same value for `serve` and `gc`. An empty value gives the default. |
+| `OPENTAMS_OBJECT_STORE_ID` | (derived) | No | Storage ID of the controlled object store. If set, it must be a lowercase UUID of version 1 to 5 (the TAMS `uuid` format). Else startup stops. If it is empty, OpenTAMS derives a UUIDv5 from `OBJECT_STORE_ENDPOINT` and `OBJECT_STORE_BUCKET`. `serve` writes the ID on each allocation and each controlled object row, and `GET /service/storage-backends` returns it as `id`. `gc` deletes bytes only for rows with this storage ID. Give `serve` and `gc` the same values of the three variables. The startup INFO line `storage backend` shows the ID in its field `storage_id`. A change gives a new storage ID. See [runbook R8](runbooks/gc.md#r8-change-the-storage-backend-identity). |
 | `STORAGE_BACKEND_PROVIDER` | (empty) | **Yes** | Free-form provider label exposed via `GET /service/storage-backends` (e.g. `aws`, `gcp`, `minio`). Required in all modes. Surface for capability-discovery clients; OpenTAMS itself doesn't switch on it. |
 | `STORAGE_BACKEND_PRODUCT` | `s3` | No | Free-form product label, same purpose. |
+
+An incomplete multipart upload is not an object. A client that writes with its own
+credentials (`presigned: false` on `POST /flows/{flowId}/storage`) can start a multipart
+upload and not complete it. The GC does not see the parts, and the store charges for them.
+Add a lifecycle rule to the bucket that aborts incomplete multipart uploads, for example
+after 7 days. This rule does not delete objects, so it is safe with the GC.
 
 ## Authentication
 

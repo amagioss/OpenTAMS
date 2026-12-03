@@ -23,6 +23,8 @@ func TestNew_StatusMapping(t *testing.T) {
 		{apperror.ErrFormatMismatch, 400},
 		{apperror.ErrMissingIdempotencyKey, 400},
 		{apperror.ErrStorageModeConflict, 400},
+		{apperror.ErrUnknownStorageID, 400},
+		{apperror.ErrObjectWrongStorage, 400},
 		{apperror.ErrVFRFrameRateConflict, 400},
 		{apperror.ErrBatchTooLarge, 400},
 		{apperror.ErrUnauthorized, 401},
@@ -179,7 +181,7 @@ func TestNew_NewlyCataloguedCodes(t *testing.T) {
 	}
 }
 
-// BR-GC-70 to BR-GC-73: each object-ID error is a 400 with the
+// BR-GC-70 to BR-GC-73, BR-SB-70, BR-SB-72: each object-ID error is a 400 with the
 // catalogued title, so a client knows it must use a different object_id.
 func TestNew_ObjectErrorsAreBadRequestWithCataloguedTitles(t *testing.T) {
 	cases := []struct {
@@ -191,6 +193,8 @@ func TestNew_ObjectErrorsAreBadRequestWithCataloguedTitles(t *testing.T) {
 		{apperror.ErrObjectNotAllocated, "object-not-allocated", "Object Not Allocated"},
 		{apperror.ErrObjectWrongFlow, "object-wrong-flow", "Object Allocated to Another Flow"},
 		{apperror.ErrObjectDeleting, "object-deleting", "Object Being Deleted"},
+		{apperror.ErrUnknownStorageID, "unknown-storage-id", "Unknown Storage ID"},
+		{apperror.ErrObjectWrongStorage, "object-wrong-storage", "Object Allocated to Another Storage Backend"},
 	}
 	for _, tc := range cases {
 		pd := apperror.New(tc.code, `object_id "obj-1"`).ToProblemDetails("/path", "rid")

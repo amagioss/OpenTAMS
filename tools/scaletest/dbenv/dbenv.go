@@ -42,3 +42,15 @@ func DSN() (string, error) {
 	return fmt.Sprintf("host=%s port=%s dbname=%s user=%s password=%s sslmode=%s",
 		host, port, name, user, pw, ssl), nil
 }
+
+// CheckStorageID returns an error if the --storage-id flag is empty. The
+// tools stamp this value on the objects rows that they write. It must be
+// the storage ID of the server and GC under test, else sweep 1 skips the
+// rows (BR-GC-30).
+func CheckStorageID(id string) error {
+	if id == "" {
+		return fmt.Errorf("--storage-id is required: use the storage_id of the INFO line %q "+
+			"of the server under test, or the output of `tamsctl service storage-backends`", "storage backend")
+	}
+	return nil
+}

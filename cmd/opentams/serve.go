@@ -26,6 +26,7 @@ import (
 	"github.com/amagioss/opentams/internal/service/flow"
 	"github.com/amagioss/opentams/internal/service/segment"
 	"github.com/amagioss/opentams/internal/service/storage"
+	"github.com/amagioss/opentams/internal/storagebackend"
 	"github.com/amagioss/opentams/pkg/jwtauth"
 	"github.com/amagioss/opentams/pkg/logger"
 	"github.com/amagioss/opentams/pkg/metrics"
@@ -103,7 +104,12 @@ func serve(ctx context.Context) error {
 		return err
 	}
 
-	srv, idmStore, err := newAPIServer(cfg, log, reg, pool, obj)
+	backends, err := openBackends(cfg, obj, log)
+	if err != nil {
+		return err
+	}
+
+	srv, idmStore, err := newAPIServer(cfg, log, reg, pool, obj, backends)
 	if err != nil {
 		return err
 	}
@@ -140,8 +146,8 @@ func serve(ctx context.Context) error {
 	return runServer(ctx, srv, cfg.ServerGracefulShutdownPeriod, sigCh)
 }
 
-// newAPIServer wires the TAMS API on pool and obj.
-func newAPIServer(cfg *config.Config, log *zap.Logger, reg *metrics.Registry, pool *pgxpool.Pool, obj *objectstore.S3Store) (*server.Server, *idempotency.PostgresStore, error) {
+// newAPIServer wires the TAMS API on pool, obj, and backends.
+func newAPIServer(cfg *config.Config, log *zap.Logger, reg *metrics.Registry, pool *pgxpool.Pool, obj *objectstore.S3Store, backends *storagebackend.Registry) (*server.Server, *idempotency.PostgresStore, error) {
 	ms := metastore.New(pool)
 	idmStore := idempotency.NewStore(pool)
 
@@ -154,15 +160,15 @@ func newAPIServer(cfg *config.Config, log *zap.Logger, reg *metrics.Registry, po
 	}
 
 	flowSvc := flow.New(ms, log, svcMetrics)
-	// ControlledStorageID is the deployment-wide controlled-storage
-	// backend id (BR-META-07 / D-24), from OPENTAMS_OBJECT_STORE_ID.
+	// ControlledStorageID is the effective ID of the default backend
+	// (BR-META-07, BR-SB-01, BR-SB-06).
 	segSvc := segment.New(segment.Deps{
 		Meta:                ms,
 		Logger:              log,
 		Metrics:             svcMetrics,
-		ControlledStorageID: cfg.ObjectStoreID,
+		ControlledStorageID: backends.Default().ID,
 	})
-	storSvc := storage.New(ms, obj, svcMetrics, cfg.ObjectStoreID, cfg.ObjectStorePresignExpiry)
+	storSvc := storage.New(ms, backends, svcMetrics, cfg.ObjectStorePresignExpiry)
 
 	checker, err := health.New(health.Options{DB: ms, Object: obj})
 	if err != nil {
@@ -180,7 +186,7 @@ func newAPIServer(cfg *config.Config, log *zap.Logger, reg *metrics.Registry, po
 		return nil, nil, fmt.Errorf("auth: %w", err)
 	}
 
-	h := handlers.New(log, cfg, ms, flowSvc, segSvc, storSvc, idmStore, checker, obj)
+	h := handlers.New(log, cfg, ms, flowSvc, segSvc, storSvc, idmStore, checker, backends)
 
 	srv, err := server.New(server.Deps{
 		Config:       cfg,

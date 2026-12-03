@@ -8,7 +8,7 @@ status: Complete
 
 Each rule has an identifier `BR-GC-NN`. The code must obey each rule. The terms (allocation, claim, sweep, cycle, batch, and more) have the meanings in [`../README.md`](../README.md#terms). The SQL for each rule is in [`business-logic-model.md`](business-logic-model.md).
 
-In this document, "the configured storage ID" is the value of the environment variable `OPENTAMS_OBJECT_STORE_ID`. Its default is `default` (`cmd/opentams/serve.go:168-171`). The API server and the GC must read the same value.
+In this document, "the configured storage ID" is the effective ID of the default storage backend (BR-SB-01 of [storage backend ID and non-presigned URLs](../../storage-backend-id-and-non-presigned-urls/functional-design/business-rules.md#br-sb-01-the-effective-id)). It is the value of `OPENTAMS_OBJECT_STORE_ID`, or, if that variable is not set, a UUIDv5 derived from `OBJECT_STORE_ENDPOINT` and `OBJECT_STORE_BUCKET`. The variable has no default. The API server and the GC must get the same values.
 
 ## Allocation record at `POST /flows/{flowId}/storage`
 
@@ -39,10 +39,11 @@ In mode `{"object_ids": [...]}`, the server uses this table for each supplied ID
 | 2 | An object row for X exists and has `deleting = false` | Reject the request: 400 `object-exists` |
 | 3 | An allocation row for X exists and has `deleting = true` | Reject the request: 400 `object-deleting` |
 | 4 | An allocation row for X exists for a different flow | Reject the request: 400 `object-wrong-flow` |
-| 5 | An allocation row for X exists for the same flow | Set `expires_at` to `now()` plus `OBJECT_STORE_PRESIGN_EXPIRY`. Return a new upload URL. |
+| 4a | An allocation row for X exists for the same flow, and its `storage_id` is not the ID of the requested backend | Reject the request: 400 `object-wrong-storage` (BR-SB-24) |
+| 5 | An allocation row for X exists for the same flow and the same storage backend | Set `expires_at` to `now()` plus `OBJECT_STORE_PRESIGN_EXPIRY`. Return a new upload URL. |
 | 6 | No row for X | Write a new allocation row (BR-GC-01) |
 
-Row 5 is "re-request rule (a)". It lets a client get a new URL after an upload error. Row 2 replaces the check that reads `segments` today (`internal/metastore/segments.go:791-800`). An object row is the correct source, because a released object has no segment but still has a row.
+Row 4a comes from [BR-SB-24](../../storage-backend-id-and-non-presigned-urls/functional-design/business-rules.md#br-sb-24-re-requests). The requested backend is the backend of the `storage_id` in the request, or the default backend if the request has no `storage_id`. A re-request never changes the `storage_id` of an allocation row. Row 5 is "re-request rule (a)". It lets a client get a new URL after an upload error. Row 2 replaces the check that reads `segments` today (`internal/metastore/segments.go:791-800`). An object row is the correct source, because a released object has no segment but still has a row.
 
 ### BR-GC-04: One request is all or nothing
 The server writes all allocation rows of one request in one transaction. If one ID gets a rejection, the transaction stops, no row changes, and the response is the error of that ID. This keeps the existing rule "no partial allocation" (NFR-SVC-STG-R2).
@@ -421,6 +422,9 @@ Title "Object Allocated to Another Flow". An ID with an allocation row for a dif
 
 ### BR-GC-73: `object-deleting`
 Title "Object Being Deleted". An ID that the GC claimed (BR-GC-03 rows 1 and 3, BR-GC-12 rows 2 and 4, BR-GC-14). Go constant `apperror.ErrObjectDeleting`. It replaces `apperror.ErrObjectReaping` (409). Detail example: `object_id "obj-1" is being deleted; use a new object_id`.
+
+### `object-wrong-storage`
+Title "Object Allocated to Another Storage Backend". `POST /flows/{flowId}/storage` with an `object_ids` entry that has an allocation row for the same flow and a different storage backend (BR-GC-03 row 4a). Go constant `apperror.ErrObjectWrongStorage`. Detail example: `object_id "obj-1" is allocated to a different storage backend; use a new object_id`. The full rule is [BR-SB-72](../../storage-backend-id-and-non-presigned-urls/functional-design/business-rules.md#br-sb-72-object-wrong-storage).
 
 ### BR-GC-74: Removed error identifiers
 These identifiers are removed: `apperror.ErrObjectReaping`, `apperror.ErrObjectIDExists`, `metastore.ErrSegmentObjectReaping`, the problem types `object-reaping` and `object-id-exists`, and the function path in `internal/httpx/handlers/segments.go:302-305` that returns 409 for them. The 409 response of `POST /flows/{flowId}/segments` stays for the idempotency conflict only.
