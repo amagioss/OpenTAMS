@@ -318,7 +318,7 @@ The list is in BR-SB-53. A Client needs no change if all of these statements are
 |---|---|---|
 | `OPENTAMS_OBJECT_STORE_ID` | none (was `default`) | Optional. If set, it must be a lowercase UUID of version 1 to 5 (`uuid.json`), and it is the effective ID. If not set, the ID is derived (BR-SB-01). Read at startup only. |
 | `OBJECT_STORE_ENDPOINT` | none | If set, it must be an absolute `http` or `https` URL with a host and an optional port, and no path, query, fragment, or user information. The process uses the normalised form (BR-SB-04). |
-| `OBJECT_STORE_BUCKET` | none | No change in format. A change gives a new storage ID (runbook R8). |
+| `OBJECT_STORE_BUCKET` | none | No change in format. If `OPENTAMS_OBJECT_STORE_ID` is not set, a change gives a new storage ID (runbook R8). |
 
 `serve` and `gc` must get the same values of these three variables.
 

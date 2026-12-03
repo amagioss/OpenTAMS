@@ -77,6 +77,10 @@ Exception: TC-SB-080. The port of the MinIO container is random (`internal/objte
 | TC-SB-014 | `minio:9000` | no `http` or `https` scheme |
 | TC-SB-015 | `ftp://minio:9000` | scheme |
 | TC-SB-016 | `http://` | no host |
+| TC-SB-016 | `http://:9000` | no host, with a port |
+| TC-SB-016 | `https://:443` | no host, with the default port |
+| TC-SB-016 | `http://[]:9000` | empty IPv6 literal |
+| BR-SB-71 | `http://minio:90 00` | `net/url.Parse` returns an error |
 
 - Then: `config.Load` returns an error that contains `OBJECT_STORE_ENDPOINT: must be an absolute http or https URL`. For each row, the error text does not contain the value. For TC-SB-013, the error text does not contain `s3cr3t`.
 - Rule: BR-SB-03, BR-SB-71.
