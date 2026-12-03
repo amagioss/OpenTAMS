@@ -9,7 +9,7 @@ func TagsFromStrings(m map[string]string) api.Tags {
 	tags := make(api.Tags, len(m))
 	for k, v := range m {
 		var p api.Tags_AdditionalProperties
-		_ = p.FromTags0(v) // json.Marshal of a string cannot fail
+		checkGeneratedInvariant(p.FromTags0(v))
 		tags[k] = p
 	}
 	return tags

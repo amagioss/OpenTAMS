@@ -892,14 +892,23 @@ func TestGetFlowSegments_BYOSEntries_ControlledFalseAndFilters(t *testing.T) {
 
 // TC-SB-075: signature error
 func TestGetFlowSegments_PresignError_DropsOnlyPresignedEntryAndWarnsOnce(t *testing.T) {
-	errSign := errors.New("sign failed")
+	// Each object ID gets its own error, so the WARN line shows which one it carries.
 	failFor := func(id string) func(string) error {
 		return func(objectID string) error {
 			if id == "" || objectID == id {
-				return errSign
+				return errors.New("sign failed for " + objectID)
 			}
 			return nil
 		}
+	}
+	assertWarn := func(t *testing.T, warns []observer.LoggedEntry, failedSegments int64, objectID string) {
+		t.Helper()
+		require.Len(t, warns, 1)
+		assert.Equal(t, zapcore.WarnLevel, warns[0].Level)
+		fm := warns[0].ContextMap()
+		assert.Equal(t, failedSegments, fm["failed_segments"])
+		assert.Equal(t, objectID, fm["object_id"])
+		assert.Equal(t, "sign failed for "+objectID, fm["error"])
 	}
 	run := func(t *testing.T, urls *fakeURLs, page domain.SegmentPage, params api.GetFlowSegmentsParams) ([][]rawEntry, []observer.LoggedEntry) {
 		t.Helper()
@@ -919,11 +928,7 @@ func TestGetFlowSegments_PresignError_DropsOnlyPresignedEntryAndWarnsOnce(t *tes
 		assert.Equal(t, "unsigned", entryKind(t, segs[0][0]))
 		assert.Equal(t, testObjectBase+testObjectID, entryString(t, segs[0][0], "url"))
 		require.Len(t, segs[1], 2)
-		require.Len(t, warns, 1)
-		assert.Equal(t, zapcore.WarnLevel, warns[0].Level)
-		fm := warns[0].ContextMap()
-		assert.Equal(t, int64(1), fm["failed_segments"])
-		assert.Equal(t, testObjectID, fm["object_id"])
+		assertWarn(t, warns, 1, testObjectID)
 	})
 	t.Run("presigned=true", func(t *testing.T) {
 		urls := newFakeURLs()
@@ -934,17 +939,14 @@ func TestGetFlowSegments_PresignError_DropsOnlyPresignedEntryAndWarnsOnce(t *tes
 		assert.Nil(t, segs[0], "failed segment has no get_urls")
 		require.Len(t, segs[1], 1)
 		assert.Equal(t, "presigned", entryKind(t, segs[1][0]))
-		assert.Len(t, warns, 1)
+		assertWarn(t, warns, 1, testObjectID)
 	})
 	t.Run("each segment fails", func(t *testing.T) {
 		urls := newFakeURLs()
 		urls.presignGetErr = failFor("")
 		_, warns := run(t, urls, controlledPage(t, "obj-1", "obj-2", "obj-3"), api.GetFlowSegmentsParams{})
 
-		require.Len(t, warns, 1)
-		fm := warns[0].ContextMap()
-		assert.Equal(t, int64(3), fm["failed_segments"])
-		assert.Equal(t, "obj-1", fm["object_id"])
+		assertWarn(t, warns, 3, "obj-1")
 	})
 }
 
