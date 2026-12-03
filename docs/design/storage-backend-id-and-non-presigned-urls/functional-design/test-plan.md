@@ -152,8 +152,8 @@ Exception: TC-SB-080. The port of the MinIO container is random (`internal/objte
 - `NewForTest` with a presign fake that fails the test if it is called. `ObjectURL` returns the base URL, `/`, and the escaped key.
 - Rule: BR-SB-32.
 
-### TC-SB-034: `PresignPutURL` signs the content type
-- The URL has `X-Amz-SignedHeaders` that contains `content-type`.
+### TC-SB-034: `PresignPutURL` passes the content type to the signer
+- `NewForTest` with a presign fake. The `PutObjectInput` that the fake receives has the bucket, the key, and the content type of the call. (The real presigner signs only `host`: `X-Amz-SignedHeaders=host`, measured with SDK v1.99.1. The content type is not in the signature.)
 - Rule: BR-SB-21 (existing behaviour, new name).
 
 ### TC-SB-035: a nil presign client

@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -23,6 +24,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	smithy "github.com/aws/smithy-go"
+	"github.com/aws/smithy-go/encoding/httpbinding"
 
 	"github.com/amagioss/opentams/internal/config"
 )
@@ -81,6 +83,9 @@ type DownloadURLSet struct {
 // scoped here for the GC worker; URL minting is for handlers and storage
 // allocation.
 type Store interface {
+	ObjectURL(objectID string) string
+	PresignGetURL(ctx context.Context, objectID string) (string, error)
+	PresignPutURL(ctx context.Context, objectID, contentType string) (string, error)
 	GenerateUploadURL(ctx context.Context, objectID, contentType string) (string, error)
 	GenerateDownloadURL(ctx context.Context, objectID string, opts DownloadURLOpts) (DownloadURLSet, error)
 	DeleteObjects(ctx context.Context, ids []string) ([]DeleteResult, error)
@@ -115,7 +120,15 @@ type S3Store struct {
 	bucket  string
 	expiry  time.Duration
 	backend BackendInfo
+	baseURL string
+	// sdkEndpoint is true when OBJECT_STORE_ENDPOINT is empty and the
+	// AWS SDK settings supplied the endpoint (BR-SB-09).
+	sdkEndpoint bool
 }
+
+// EndpointFromSDK reports whether the AWS SDK settings supplied the
+// endpoint of the client (BR-SB-09).
+func (s *S3Store) EndpointFromSDK() bool { return s.sdkEndpoint }
 
 // NewS3Store constructs an S3Store from the application config.
 func NewS3Store(cfg *config.Config) (*S3Store, error) {
@@ -143,11 +156,17 @@ func NewS3Store(cfg *config.Config) (*S3Store, error) {
 	}
 
 	client := s3.NewFromConfig(awsCfg, s3Opts...)
+	base, err := resolveBaseURL(context.Background(), client, cfg.ObjectStoreBucket)
+	if err != nil {
+		return nil, fmt.Errorf("objectstore: resolve bucket URL: %w", err)
+	}
 	return &S3Store{
-		client:  client,
-		presign: s3.NewPresignClient(client),
-		bucket:  cfg.ObjectStoreBucket,
-		expiry:  cfg.ObjectStorePresignExpiry,
+		baseURL:     base,
+		sdkEndpoint: cfg.ObjectStoreEndpoint == "" && client.Options().BaseEndpoint != nil,
+		client:      client,
+		presign:     s3.NewPresignClient(client),
+		bucket:      cfg.ObjectStoreBucket,
+		expiry:      cfg.ObjectStorePresignExpiry,
 		backend: BackendInfo{
 			Provider:     cfg.StorageBackendProvider,
 			Region:       cfg.ObjectStoreRegion,
@@ -158,6 +177,65 @@ func NewS3Store(cfg *config.Config) (*S3Store, error) {
 			// constant per process.
 		},
 	}, nil
+}
+
+func resolveBaseURL(ctx context.Context, client *s3.Client, bucket string) (string, error) {
+	o := client.Options()
+	ep, err := s3.NewDefaultEndpointResolverV2().ResolveEndpoint(ctx, s3.EndpointParameters{
+		Bucket:         aws.String(bucket),
+		Region:         aws.String(o.Region),
+		Endpoint:       o.BaseEndpoint,
+		ForcePathStyle: aws.Bool(o.UsePathStyle),
+		UseFIPS:        aws.Bool(o.EndpointOptions.UseFIPSEndpoint == aws.FIPSEndpointStateEnabled),
+		UseDualStack:   aws.Bool(o.EndpointOptions.UseDualStackEndpoint == aws.DualStackEndpointStateEnabled),
+	})
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(ep.URI.String(), "/"), nil
+}
+
+// NewForTest builds an S3Store over fakes. baseURL is the value that
+// NewS3Store resolves in production.
+func NewForTest(client s3API, presign presignAPI, bucket, baseURL string, expiry time.Duration) *S3Store {
+	return &S3Store{client: client, presign: presign, bucket: bucket, baseURL: baseURL, expiry: expiry}
+}
+
+// ObjectURL returns the unsigned URL of objectID (BR-SB-30, BR-SB-32).
+func (s *S3Store) ObjectURL(objectID string) string {
+	return s.baseURL + "/" + httpbinding.EscapePath(objectID, false)
+}
+
+// PresignGetURL returns a presigned GET URL. No backend network call.
+func (s *S3Store) PresignGetURL(ctx context.Context, objectID string) (string, error) {
+	if s.presign == nil {
+		return "", fmt.Errorf("%w: presign client not configured", ErrInvalidInput)
+	}
+	req, err := s.presign.PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(s.bucket),
+		Key:    aws.String(objectID),
+	}, s3.WithPresignExpires(s.expiry))
+	if err != nil {
+		return "", fmt.Errorf("objectstore: PresignGetURL: %w", err)
+	}
+	return req.URL, nil
+}
+
+// PresignPutURL returns a presigned PUT URL that signs contentType. No
+// backend network call.
+func (s *S3Store) PresignPutURL(ctx context.Context, objectID, contentType string) (string, error) {
+	if s.presign == nil {
+		return "", fmt.Errorf("%w: presign client not configured", ErrInvalidInput)
+	}
+	req, err := s.presign.PresignPutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(s.bucket),
+		Key:         aws.String(objectID),
+		ContentType: aws.String(contentType),
+	}, s3.WithPresignExpires(s.expiry))
+	if err != nil {
+		return "", fmt.Errorf("objectstore: PresignPutURL: %w", err)
+	}
+	return req.URL, nil
 }
 
 // NewWithBackend constructs an S3Store directly over a backend interface

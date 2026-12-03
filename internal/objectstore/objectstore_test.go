@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +19,7 @@ import (
 	smithy "github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 
+	"github.com/amagioss/opentams/internal/config"
 	"github.com/amagioss/opentams/internal/objectstore"
 )
 
@@ -295,112 +299,220 @@ func Test_SCN_OBJ_03_NoMetastoreImport(t *testing.T) {
 
 // =============================================================================
 // merged from url_test.go
-// =============================================================================
+const fixtureObjectID = "1b7f0d3e-4c55-4a8e-9a43-0f6f7e1c2d90"
 
-// fakePresigner is a minimal stub for the presignAPI surface. Only
-// PresignGetObject is exercised here; PresignPutObject is unused.
-type fakePresigner struct {
-	getCalls atomic.Int32
-	getURL   string
-	getErr   error
+type urlConfig struct {
+	name     string
+	bucket   string
+	endpoint string
+	wantBase string
 }
 
-func (f *fakePresigner) PresignPutObject(_ context.Context, _ *s3.PutObjectInput, _ ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error) {
-	return &v4.PresignedHTTPRequest{URL: ""}, nil
+var urlConfigs = []urlConfig{
+	{"aws", "media-prod", "", "https://media-prod.s3.eu-west-1.amazonaws.com"},
+	{"aws dotted bucket", "media.prod", "", "https://s3.eu-west-1.amazonaws.com/media.prod"},
+	{"gcs", "media-prod", "https://storage.googleapis.com", "https://storage.googleapis.com/media-prod"},
+	{"minio", "media-prod", "http://minio:9000", "http://minio:9000/media-prod"},
 }
 
-func (f *fakePresigner) PresignGetObject(_ context.Context, _ *s3.GetObjectInput, _ ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error) {
-	f.getCalls.Add(1)
-	if f.getErr != nil {
-		return nil, f.getErr
-	}
-	return &v4.PresignedHTTPRequest{URL: f.getURL}, nil
-}
-
-func newURLStore(t *testing.T) (*objectstore.S3Store, *fakePresigner) {
+func isolateAWSEnv(t *testing.T) {
 	t.Helper()
-	pre := &fakePresigner{getURL: "https://b1.example/o-A?sig=x"}
-	st := objectstore.NewWithBackendInfo(
-		newFakeS3(),
-		pre,
-		"b1",
-		15*time.Minute,
-		objectstore.BackendInfo{
-			StorageID:    "s1",
-			Provider:     "aws",
-			Region:       "us-east-1",
-			StoreProduct: "s3",
-		},
-	)
-	return st, pre
-}
-
-func Test_GenerateDownloadURL_NilPresigned_ReturnsBothForms(t *testing.T) {
-	st, pre := newURLStore(t)
-
-	set, err := st.GenerateDownloadURL(context.Background(), "o-A", objectstore.DownloadURLOpts{})
-	if err != nil {
-		t.Fatalf("GenerateDownloadURL: %v", err)
+	empty := filepath.Join(t.TempDir(), "empty")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
-
-	if set.StorageURI != "s3://b1/o-A" {
-		t.Errorf("StorageURI = %q, want s3://b1/o-A", set.StorageURI)
-	}
-	if !strings.HasPrefix(set.PresignedURL, "https://") {
-		t.Errorf("PresignedURL = %q, want https:// prefix", set.PresignedURL)
-	}
-	if set.StorageID != "s1" {
-		t.Errorf("StorageID = %q, want s1", set.StorageID)
-	}
-	if set.Backend.Provider != "aws" || set.Backend.Region != "us-east-1" || set.Backend.StoreProduct != "s3" {
-		t.Errorf("Backend = %+v, want {aws, us-east-1, s3}", set.Backend)
-	}
-	if got := pre.getCalls.Load(); got != 1 {
-		t.Errorf("PresignGetObject calls = %d, want 1", got)
+	t.Setenv("AWS_CONFIG_FILE", empty)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", empty)
+	for _, name := range []string{
+		"AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3",
+		"AWS_USE_FIPS_ENDPOINT", "AWS_USE_DUALSTACK_ENDPOINT",
+	} {
+		t.Setenv(name, "")
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
-func Test_GenerateDownloadURL_TruePresigned_ReturnsBoth(t *testing.T) {
-	// opts.Presigned == &true is identical to nil at the objectstore
-	// level — both URLs are computed; handler filters s3:// out.
-	st, pre := newURLStore(t)
-	tr := true
+func newConfiguredStore(t *testing.T, bucket, endpoint string) (*objectstore.S3Store, error) {
+	t.Helper()
+	isolateAWSEnv(t)
+	return objectstore.NewS3Store(&config.Config{
+		ObjectStoreBucket:          bucket,
+		ObjectStoreRegion:          "eu-west-1",
+		ObjectStoreEndpoint:        endpoint,
+		ObjectStoreAccessKeyID:     "AKIDEXAMPLE",
+		ObjectStoreSecretAccessKey: "secret",
+		ObjectStorePresignExpiry:   15 * time.Minute,
+	})
+}
 
-	set, err := st.GenerateDownloadURL(context.Background(), "o-A", objectstore.DownloadURLOpts{Presigned: &tr})
-	if err != nil {
-		t.Fatalf("GenerateDownloadURL: %v", err)
-	}
-	if set.StorageURI != "s3://b1/o-A" {
-		t.Errorf("StorageURI = %q, want s3://b1/o-A", set.StorageURI)
-	}
-	if set.PresignedURL == "" {
-		t.Errorf("PresignedURL is empty, want non-empty")
-	}
-	if got := pre.getCalls.Load(); got != 1 {
-		t.Errorf("PresignGetObject calls = %d, want 1", got)
+// TC-SB-030: unsigned URL equals presigned URL without its query
+func TestObjectURL_EqualsPresignedGetURLWithoutQuery(t *testing.T) {
+	keys := []string{fixtureObjectID, "a b", "a/b", "a+b", "a?b", "é"}
+	for _, tc := range urlConfigs {
+		t.Run(tc.name, func(t *testing.T) {
+			st, err := newConfiguredStore(t, tc.bucket, tc.endpoint)
+			if err != nil {
+				t.Fatalf("NewS3Store: %v", err)
+			}
+			for _, key := range keys {
+				signed, err := st.PresignGetURL(context.Background(), key)
+				if err != nil {
+					t.Fatalf("PresignGetURL(%q): %v", key, err)
+				}
+				u, err := url.Parse(signed)
+				if err != nil {
+					t.Fatalf("parse %q: %v", signed, err)
+				}
+				u.RawQuery = ""
+				if got := st.ObjectURL(key); got != u.String() {
+					t.Errorf("key %q: ObjectURL = %q, presigned without query = %q", key, got, u.String())
+				}
+			}
+		})
 	}
 }
 
-func Test_GenerateDownloadURL_FalsePresigned_ShortCircuitsSigning(t *testing.T) {
-	st, pre := newURLStore(t)
-	fl := false
+// TC-SB-031: unsigned URL values
+func TestObjectURL_ValuesPerStoreAndAddressingStyle(t *testing.T) {
+	for _, tc := range urlConfigs {
+		t.Run(tc.name, func(t *testing.T) {
+			st, err := newConfiguredStore(t, tc.bucket, tc.endpoint)
+			if err != nil {
+				t.Fatalf("NewS3Store: %v", err)
+			}
+			want := tc.wantBase + "/" + fixtureObjectID
+			if got := st.ObjectURL(fixtureObjectID); got != want {
+				t.Errorf("ObjectURL = %q, want %q", got, want)
+			}
+		})
+	}
+}
 
-	set, err := st.GenerateDownloadURL(context.Background(), "o-A", objectstore.DownloadURLOpts{Presigned: &fl})
+// TC-SB-032: resolution error stops construction
+func TestNewS3Store_CustomEndpointWithFIPS_ReturnsResolveError(t *testing.T) {
+	isolateAWSEnv(t)
+	t.Setenv("AWS_USE_FIPS_ENDPOINT", "true")
+	_, err := objectstore.NewS3Store(&config.Config{
+		ObjectStoreBucket:          "media-prod",
+		ObjectStoreRegion:          "eu-west-1",
+		ObjectStoreEndpoint:        "http://minio:9000",
+		ObjectStoreAccessKeyID:     "AKIDEXAMPLE",
+		ObjectStoreSecretAccessKey: "secret",
+	})
+	if err == nil {
+		t.Fatal("NewS3Store: want error, got nil")
+	}
+	if !strings.Contains(err.Error(), "objectstore: resolve bucket URL") {
+		t.Errorf("error = %q, want it to contain %q", err, "objectstore: resolve bucket URL")
+	}
+}
+
+type failingPresigner struct{ t *testing.T }
+
+func (f failingPresigner) PresignPutObject(context.Context, *s3.PutObjectInput, ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error) {
+	f.t.Error("PresignPutObject called")
+	return nil, errors.New("must not be called")
+}
+
+func (f failingPresigner) PresignGetObject(context.Context, *s3.GetObjectInput, ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error) {
+	f.t.Error("PresignGetObject called")
+	return nil, errors.New("must not be called")
+}
+
+// TC-SB-033: ObjectURL makes no signature
+func TestObjectURL_MakesNoSignature(t *testing.T) {
+	st := objectstore.NewForTest(newFakeS3(), failingPresigner{t}, "media-prod", "http://minio:9000/media-prod", time.Minute)
+	got := st.ObjectURL("a b")
+	if want := "http://minio:9000/media-prod/a%20b"; got != want {
+		t.Errorf("ObjectURL = %q, want %q", got, want)
+	}
+}
+
+type capturingPresigner struct {
+	putInput *s3.PutObjectInput
+}
+
+func (c *capturingPresigner) PresignPutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error) {
+	c.putInput = in
+	return &v4.PresignedHTTPRequest{URL: "https://signed.example/put"}, nil
+}
+
+func (c *capturingPresigner) PresignGetObject(context.Context, *s3.GetObjectInput, ...func(*s3.PresignOptions)) (*v4.PresignedHTTPRequest, error) {
+	return &v4.PresignedHTTPRequest{URL: "https://signed.example/get"}, nil
+}
+
+// TC-SB-034: PresignPutURL passes the content type to the signer
+func TestPresignPutURL_PassesContentTypeToSigner(t *testing.T) {
+	pre := &capturingPresigner{}
+	st := objectstore.NewForTest(newFakeS3(), pre, "media-prod", "http://minio:9000/media-prod", time.Minute)
+	got, err := st.PresignPutURL(context.Background(), fixtureObjectID, "video/mp4")
 	if err != nil {
-		t.Fatalf("GenerateDownloadURL: %v", err)
+		t.Fatalf("PresignPutURL: %v", err)
 	}
-	if set.StorageURI != "s3://b1/o-A" {
-		t.Errorf("StorageURI = %q, want s3://b1/o-A", set.StorageURI)
+	if got != "https://signed.example/put" {
+		t.Errorf("URL = %q, want the signer URL", got)
 	}
-	if set.PresignedURL != "" {
-		t.Errorf("PresignedURL = %q, want empty when Presigned=&false", set.PresignedURL)
+	if pre.putInput == nil {
+		t.Fatal("signer not called")
 	}
-	if got := pre.getCalls.Load(); got != 0 {
-		t.Errorf("PresignGetObject calls = %d, want 0 (short-circuit)", got)
+	if aws.ToString(pre.putInput.ContentType) != "video/mp4" ||
+		aws.ToString(pre.putInput.Key) != fixtureObjectID ||
+		aws.ToString(pre.putInput.Bucket) != "media-prod" {
+		t.Errorf("signer input = bucket %q key %q content-type %q",
+			aws.ToString(pre.putInput.Bucket), aws.ToString(pre.putInput.Key), aws.ToString(pre.putInput.ContentType))
 	}
-	// Backend metadata is still stamped — handler may need provider/region
-	// even when omitting the HTTPS entry.
-	if set.StorageID != "s1" || set.Backend.Provider != "aws" {
-		t.Errorf("Backend not stamped: %+v / StorageID=%q", set.Backend, set.StorageID)
+}
+
+// TC-SB-035: a nil presign client
+func TestPresignURLs_NilPresignClient_ReturnInvalidInput(t *testing.T) {
+	st := objectstore.NewForTest(newFakeS3(), nil, "media-prod", "http://minio:9000/media-prod", time.Minute)
+	if _, err := st.PresignGetURL(context.Background(), "k"); !errors.Is(err, objectstore.ErrInvalidInput) {
+		t.Errorf("PresignGetURL error = %v, want ErrInvalidInput", err)
 	}
+	if _, err := st.PresignPutURL(context.Background(), "k", "video/mp4"); !errors.Is(err, objectstore.ErrInvalidInput) {
+		t.Errorf("PresignPutURL error = %v, want ErrInvalidInput", err)
+	}
+}
+
+// TC-SB-083/084 (store level): EndpointFromSDK reports where the endpoint came from
+func TestEndpointFromSDK_TrueOnlyWhenSDKSettingsSupplyEndpoint(t *testing.T) {
+	t.Run("OBJECT_STORE_ENDPOINT set", func(t *testing.T) {
+		st, err := newConfiguredStore(t, "media-prod", "http://minio:9000")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.EndpointFromSDK() {
+			t.Error("EndpointFromSDK = true, want false")
+		}
+	})
+	t.Run("only AWS_ENDPOINT_URL_S3", func(t *testing.T) {
+		isolateAWSEnv(t)
+		t.Setenv("AWS_ENDPOINT_URL_S3", "https://vpce.example.com")
+		st, err := objectstore.NewS3Store(&config.Config{
+			ObjectStoreBucket:          "media-prod",
+			ObjectStoreRegion:          "eu-west-1",
+			ObjectStoreAccessKeyID:     "AKIDEXAMPLE",
+			ObjectStoreSecretAccessKey: "secret",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !st.EndpointFromSDK() {
+			t.Error("EndpointFromSDK = false, want true")
+		}
+		if got, want := st.ObjectURL("k"), "https://media-prod.vpce.example.com/k"; got != want {
+			t.Errorf("ObjectURL = %q, want %q", got, want)
+		}
+	})
+	t.Run("neither", func(t *testing.T) {
+		st, err := newConfiguredStore(t, "media-prod", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.EndpointFromSDK() {
+			t.Error("EndpointFromSDK = true, want false")
+		}
+	})
 }

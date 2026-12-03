@@ -36,6 +36,16 @@ func newFakeObjectStore() *fakeObjectStore {
 	}
 }
 
+func (f *fakeObjectStore) ObjectURL(objectID string) string {
+	return "https://fake.example/" + objectID
+}
+
+func (f *fakeObjectStore) PresignGetURL(context.Context, string) (string, error) { return "", nil }
+
+func (f *fakeObjectStore) PresignPutURL(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
 func (f *fakeObjectStore) GenerateUploadURL(_ context.Context, _, _ string) (string, error) {
 	return "", nil
 }
