@@ -2,8 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +10,7 @@ import (
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
 
+	"github.com/amagioss/opentams/internal/awstest"
 	"github.com/amagioss/opentams/internal/config"
 	"github.com/amagioss/opentams/internal/objectstore"
 )
@@ -22,25 +21,6 @@ const (
 	sdkEndpointWarn = "object store endpoint set by AWS SDK settings: storage_id and tags assume AWS S3. Set OBJECT_STORE_ENDPOINT if the store is not AWS S3"
 	sdkEndpointHint = "AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_S3, endpoint_url in the AWS config file"
 )
-
-// isolateAWSEnv removes each SDK endpoint and profile setting. The SDK
-// tests whether a variable is present, so the variables are unset, not
-// set to "".
-func isolateAWSEnv(t *testing.T) {
-	t.Helper()
-	empty := filepath.Join(t.TempDir(), "empty")
-	require.NoError(t, os.WriteFile(empty, nil, 0o600))
-	t.Setenv("AWS_CONFIG_FILE", empty)
-	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", empty)
-	for _, name := range []string{
-		"AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3", "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS",
-		"AWS_USE_FIPS_ENDPOINT", "AWS_USE_DUALSTACK_ENDPOINT",
-		"AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_CA_BUNDLE",
-	} {
-		t.Setenv(name, "")
-		require.NoError(t, os.Unsetenv(name))
-	}
-}
 
 // loadStorageConfig loads the configuration of TC-SB-083 and TC-SB-084.
 func loadStorageConfig(t *testing.T, endpoint string) *config.Config {
@@ -96,7 +76,7 @@ func assertStartupLine(t *testing.T, logs *observer.ObservedLogs, wantID string)
 func TestOpenBackends_SDKEndpointSettingGivesOneWarnWithoutTheEndpoint(t *testing.T) {
 	for _, variable := range []string{"AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL"} {
 		t.Run(variable, func(t *testing.T) {
-			isolateAWSEnv(t)
+			awstest.IsolateEnv(t)
 			t.Setenv(variable, sdkEndpointURL)
 			cfg := loadStorageConfig(t, "")
 
@@ -115,7 +95,7 @@ func TestOpenBackends_SDKEndpointSettingGivesOneWarnWithoutTheEndpoint(t *testin
 
 // TC-SB-084: no WARN when OBJECT_STORE_ENDPOINT is set
 func TestOpenBackends_NoWarnWhenObjectStoreEndpointIsSet(t *testing.T) {
-	isolateAWSEnv(t)
+	awstest.IsolateEnv(t)
 	t.Setenv("AWS_ENDPOINT_URL_S3", sdkEndpointURL)
 	cfg := loadStorageConfig(t, "http://minio:9000")
 

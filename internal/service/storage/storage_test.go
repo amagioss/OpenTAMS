@@ -310,8 +310,8 @@ func TestAllocateStorage_SizeBounds(t *testing.T) {
 	}
 }
 
-// The cap applies to both modes: they cost the same presigned-URL
-// signature and allocation row per object.
+// The cap applies to both modes: each object costs one allocation row, and
+// a presigned request also costs one signature.
 func TestAllocateStorage_AtTheCap(t *testing.T) {
 	store := &mockFlowReader{
 		getFlowFn: func(_ context.Context, _ uuid.UUID) (*metastore.Flow, error) {

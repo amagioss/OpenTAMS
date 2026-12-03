@@ -28,6 +28,7 @@ func executeCapturingStderr(t *testing.T, args []string) (string, error) {
 	require.NoError(t, err)
 	original := os.Stderr
 	os.Stderr = writer
+	t.Cleanup(func() { os.Stderr = original })
 	captured := make(chan string)
 	go func() {
 		data, _ := io.ReadAll(reader)
@@ -40,7 +41,6 @@ func executeCapturingStderr(t *testing.T, args []string) (string, error) {
 	root.SetArgs(args)
 	execErr := root.Execute()
 
-	os.Stderr = original
 	require.NoError(t, writer.Close())
 	return <-captured, execErr
 }

@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,6 +17,7 @@ import (
 	smithy "github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 
+	"github.com/amagioss/opentams/internal/awstest"
 	"github.com/amagioss/opentams/internal/config"
 	"github.com/amagioss/opentams/internal/objectstore"
 )
@@ -297,8 +296,6 @@ func Test_SCN_OBJ_03_NoMetastoreImport(t *testing.T) {
 	}
 }
 
-// =============================================================================
-// merged from url_test.go
 const fixtureObjectID = "1b7f0d3e-4c55-4a8e-9a43-0f6f7e1c2d90"
 
 type urlConfig struct {
@@ -315,29 +312,9 @@ var urlConfigs = []urlConfig{
 	{"minio", "media-prod", "http://minio:9000", "http://minio:9000/media-prod"},
 }
 
-func isolateAWSEnv(t *testing.T) {
-	t.Helper()
-	empty := filepath.Join(t.TempDir(), "empty")
-	if err := os.WriteFile(empty, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("AWS_CONFIG_FILE", empty)
-	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", empty)
-	for _, name := range []string{
-		"AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3", "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS",
-		"AWS_USE_FIPS_ENDPOINT", "AWS_USE_DUALSTACK_ENDPOINT",
-		"AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_CA_BUNDLE",
-	} {
-		t.Setenv(name, "")
-		if err := os.Unsetenv(name); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 func newConfiguredStore(t *testing.T, bucket, endpoint string) (*objectstore.S3Store, error) {
 	t.Helper()
-	isolateAWSEnv(t)
+	awstest.IsolateEnv(t)
 	return objectstore.NewS3Store(&config.Config{
 		ObjectStoreBucket:          bucket,
 		ObjectStoreRegion:          "eu-west-1",
@@ -393,7 +370,7 @@ func TestObjectURL_ValuesPerStoreAndAddressingStyle(t *testing.T) {
 
 // TC-SB-032: resolution error stops construction
 func TestNewS3Store_CustomEndpointWithFIPS_ReturnsResolveError(t *testing.T) {
-	isolateAWSEnv(t)
+	awstest.IsolateEnv(t)
 	t.Setenv("AWS_USE_FIPS_ENDPOINT", "true")
 	_, err := objectstore.NewS3Store(&config.Config{
 		ObjectStoreBucket:          "media-prod",
@@ -508,7 +485,7 @@ func TestEndpointFromSDK_TrueOnlyWhenSDKSettingsSupplyEndpoint(t *testing.T) {
 		}
 	})
 	t.Run("only AWS_ENDPOINT_URL_S3", func(t *testing.T) {
-		isolateAWSEnv(t)
+		awstest.IsolateEnv(t)
 		t.Setenv("AWS_ENDPOINT_URL_S3", "https://vpce.example.com")
 		st, err := objectstore.NewS3Store(&config.Config{
 			ObjectStoreBucket:          "media-prod",

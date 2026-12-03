@@ -39,6 +39,7 @@ func setRequiredEnv(t *testing.T) {
 	t.Setenv("AUTH_INTERNAL_ISSUER_URL", "https://internal.issuer.example.com")
 	t.Setenv("AUTH_INTERNAL_AUDIENCE", "internal-audience")
 	t.Setenv("AUTH_INTERNAL_ALLOWED_SUBJECTS", "system:serviceaccount:opentams:loader")
+	t.Setenv("OPENTAMS_OBJECT_STORE_ID", "")
 }
 
 func loadConfig(t *testing.T, endpoint, bucketName string) *config.Config {

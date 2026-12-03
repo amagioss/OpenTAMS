@@ -283,33 +283,54 @@ func TestAllocateStorage_absentStorageID_usesDefaultBackend(t *testing.T) {
 
 // TC-SB-051: a known storage_id
 func TestAllocateStorage_knownStorageID_usesThatBackend(t *testing.T) {
-	store := flowStore()
-	defaultURLs := &fakeURLs{presignPutFn: okUploadURL}
-	otherURLs := &fakeURLs{presignPutFn: func(_ context.Context, id, _ string) (string, error) {
-		return "https://other.example.com/" + id, nil
-	}}
-	svc := newSvcWithRegistry(t, store, twoBackendRegistry(t, defaultURLs, otherURLs))
+	t.Run("the default ID", func(t *testing.T) {
+		store := flowStore()
+		urls := &fakeURLs{presignPutFn: okUploadURL}
+		svc := newSvc(t, store, urls)
 
-	result, err := svc.AllocateStorage(context.Background(), uuid.New(),
-		storage.AllocateRequest{Limit: intPtr(2), StorageID: otherStorage, Presigned: true})
+		result, err := svc.AllocateStorage(context.Background(), uuid.New(),
+			storage.AllocateRequest{Limit: intPtr(2), StorageID: testStorageID, Presigned: true})
 
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got := store.allocateCalls[0].StorageID; got != otherStorage {
-		t.Errorf("AllocateParams.StorageID = %q, want %q", got, otherStorage)
-	}
-	if result.StorageID != otherStorage {
-		t.Errorf("result.StorageID = %q, want %q", result.StorageID, otherStorage)
-	}
-	if len(defaultURLs.presignPutCalls) != 0 || len(otherURLs.presignPutCalls) != 2 {
-		t.Errorf("presign calls default/other = %d/%d, want 0/2", len(defaultURLs.presignPutCalls), len(otherURLs.presignPutCalls))
-	}
-	for _, mo := range result.Objects {
-		if want := "https://other.example.com/" + mo.ObjectID; mo.PutURL != want {
-			t.Errorf("PutURL = %q, want %q", mo.PutURL, want)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
-	}
+		if got := store.allocateCalls[0].StorageID; got != testStorageID {
+			t.Errorf("AllocateParams.StorageID = %q, want %q", got, testStorageID)
+		}
+		if result.StorageID != testStorageID {
+			t.Errorf("result.StorageID = %q, want %q", result.StorageID, testStorageID)
+		}
+	})
+
+	t.Run("a second backend", func(t *testing.T) {
+		store := flowStore()
+		defaultURLs := &fakeURLs{presignPutFn: okUploadURL}
+		otherURLs := &fakeURLs{presignPutFn: func(_ context.Context, id, _ string) (string, error) {
+			return "https://other.example.com/" + id, nil
+		}}
+		svc := newSvcWithRegistry(t, store, twoBackendRegistry(t, defaultURLs, otherURLs))
+
+		result, err := svc.AllocateStorage(context.Background(), uuid.New(),
+			storage.AllocateRequest{Limit: intPtr(2), StorageID: otherStorage, Presigned: true})
+
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := store.allocateCalls[0].StorageID; got != otherStorage {
+			t.Errorf("AllocateParams.StorageID = %q, want %q", got, otherStorage)
+		}
+		if result.StorageID != otherStorage {
+			t.Errorf("result.StorageID = %q, want %q", result.StorageID, otherStorage)
+		}
+		if len(defaultURLs.presignPutCalls) != 0 || len(otherURLs.presignPutCalls) != 2 {
+			t.Errorf("presign calls default/other = %d/%d, want 0/2", len(defaultURLs.presignPutCalls), len(otherURLs.presignPutCalls))
+		}
+		for _, mo := range result.Objects {
+			if want := "https://other.example.com/" + mo.ObjectID; mo.PutURL != want {
+				t.Errorf("PutURL = %q, want %q", mo.PutURL, want)
+			}
+		}
+	})
 }
 
 // TC-SB-052: an unknown storage_id
