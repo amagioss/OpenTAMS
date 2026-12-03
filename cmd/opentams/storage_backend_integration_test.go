@@ -18,7 +18,7 @@ import (
 	"github.com/amagioss/opentams/internal/config"
 )
 
-// TC-SB-080: serve and gc log the same ID
+// TC-SB-080: serve and gc log the same ID, and gc sweeps rows of that ID
 func TestServeAndGC_LogTheSameDerivedStorageID(t *testing.T) {
 	e := newGCEnv(t)
 	t.Setenv("OPENTAMS_OBJECT_STORE_ID", "")
@@ -27,8 +27,13 @@ func TestServeAndGC_LogTheSameDerivedStorageID(t *testing.T) {
 	want := uuid.NewSHA1(uuid.MustParse("6ba7b810-9dad-11d1-80b4-00c04fd430c8"),
 		[]byte(sharedMinIO(t).Endpoint+"/"+e.bucket)).String()
 
+	e.exec(t, `INSERT INTO objects (id, ref_count, storage_id) VALUES ('derived', 0, $1)`, want)
+	e.putKey(t, "derived")
+
 	gcLog, gcLogs := observedLogger()
 	require.Equal(t, 0, runGC(context.Background(), cfg, gcLog, true, make(chan struct{})))
+	assert.False(t, e.rowExists(t, "objects", "derived"), "row with the derived ID")
+	assert.False(t, e.keyExists(t, "derived"), "key of the row with the derived ID")
 
 	serveLog, serveLogs := observedLogger()
 	obj, err := openObjectStore(cfg, serveLog)
