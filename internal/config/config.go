@@ -5,10 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// tamsUUIDPattern is the pattern of api/schemas/uuid.json.
+var tamsUUIDPattern = regexp.MustCompile(
+	`^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 // Config holds all validated runtime configuration for OpenTAMS.
 type Config struct {
@@ -31,8 +36,10 @@ type Config struct {
 	DBPoolMax  int
 
 	// Object store
-	ObjectStoreBucket          string
-	ObjectStoreRegion          string
+	ObjectStoreBucket string
+	ObjectStoreRegion string
+	// ObjectStoreEndpoint is the normalised OBJECT_STORE_ENDPOINT: Load
+	// replaces the raw value with its normal form (BR-SB-04).
 	ObjectStoreEndpoint        string
 	ObjectStoreAccessKeyID     string
 	ObjectStoreSecretAccessKey string
@@ -108,7 +115,7 @@ func Load() (*Config, error) {
 	c.ObjectStoreSecretAccessKey = getString("OBJECT_STORE_SECRET_ACCESS_KEY", "")
 	c.ObjectStorePresignExpiry, err = getDuration("OBJECT_STORE_PRESIGN_EXPIRY", time.Hour)
 	add(err)
-	c.ObjectStoreID = getString("OPENTAMS_OBJECT_STORE_ID", "default")
+	c.ObjectStoreID = getString("OPENTAMS_OBJECT_STORE_ID", "")
 	c.StorageBackendProvider = getString("STORAGE_BACKEND_PROVIDER", "")
 	c.StorageBackendProduct = getString("STORAGE_BACKEND_PRODUCT", "s3")
 
@@ -172,6 +179,19 @@ func Load() (*Config, error) {
 	}
 	if c.StorageBackendProvider == "" {
 		errs = append(errs, errors.New("STORAGE_BACKEND_PROVIDER is required"))
+	}
+	if c.ObjectStoreEndpoint != "" {
+		n, err := normalizeEndpoint(c.ObjectStoreEndpoint)
+		if err != nil {
+			errs = append(errs, err)
+		} else {
+			c.ObjectStoreEndpoint = n
+		}
+	}
+	if c.ObjectStoreID != "" && !tamsUUIDPattern.MatchString(c.ObjectStoreID) {
+		errs = append(errs, fmt.Errorf(
+			"OPENTAMS_OBJECT_STORE_ID: must be a lowercase UUID of version 1 to 5 (the TAMS uuid format), got %q",
+			c.ObjectStoreID))
 	}
 
 	// External auth: required in production. The external issuer authenticates
