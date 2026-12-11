@@ -94,7 +94,7 @@ Surfaces: environment variables and the issuers file, Helm values, HTTP error re
 | NFR-MIA-R4 | A request waits for keys for at most 2 s. A fetch stops after 15 s. A response body is at most 1 MiB. | BR-MIA-44, -45, -51 | 058, 077, 078, 080, 081 |
 | NFR-MIA-R5 | No data race: requests read an immutable snapshot, and no code changes a published key set. | BR-MIA-41 | 041, 084, 092, 093 |
 | NFR-MIA-R6 | A panic in a fetch does not stop the process, and the cooldown starts. | BR-MIA-54 | 087, 094 |
-| NFR-MIA-R7 | The server fails closed: no usable keys gives 503, never an accepted token. An issuer with no allowlist accepts no subject. | BR-MIA-21, -53 | 089, 115 |
+| NFR-MIA-R7 | The server fails closed: no usable keys gives 503, never an accepted token. A key set with zero keys from the IdP removes the old keys. An issuer with no allowlist accepts no subject. | BR-MIA-21, -48, -53 | 086, 089, 115 |
 | NFR-MIA-R8 | Readiness does not depend on the IdPs. | BR-MIA-57 | 160 |
 
 *Decision: an own key cache on the v3 validator (option D). Rationale: the v3 `CachingProvider` has no stale limit, no cooldown after a failure, no per-request wait limit, and no body limit on the JWKS. It also has no hook to classify "no keys" and "unknown kid". Rejected: the v3 `CachingProvider` as it is. Rejected: v2 with changes (go-jose v2 is not supported). ADR-0044 records it.*

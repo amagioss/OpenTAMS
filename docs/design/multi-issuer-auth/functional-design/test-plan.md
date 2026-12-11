@@ -331,15 +331,16 @@ The change breaks or replaces these tests of the current code. Change them in th
 - Then: each gives `ErrMalformed`, `Issuer = ""`. No hits on F1.
 - Rules: BR-MIA-32. NFR-MIA-P4.
 
-**TC-MIA-049: Two entries with one issuer URL.** Unit, `pkg/jwtauth`.
-- Given: one F1 IdP. Issuers `x` (audience `aud-x`) and `y` (audience `aud-y`), same URL. No prefetch.
-- When: a token with `aud = aud-y`.
-- Then: `MatchedIssuer = "y"`. F1 got 2 JWKS requests (one for each cache).
+**TC-MIA-049: Three entries with one issuer URL.** Unit, `pkg/jwtauth`.
+- Given: one F1 IdP. Issuers `x` (audience `aud-x`), `y` (audience `aud-y`), and `z` (audience `aud-z`), same URL. No prefetch.
+- When: a token with `aud = aud-z`.
+- Then: `MatchedIssuer = "z"`. F1 got 3 JWKS requests (one for each cache).
 - Rules: BR-MIA-31, BR-MIA-34, BR-MIA-40.
 
-**TC-MIA-050: The result rank for two candidates.** Unit, `pkg/jwtauth` (internal test of `higher`).
+**TC-MIA-050: The result rank of the candidates.** Unit, `pkg/jwtauth` (internal test of `higher`).
 - Rows: every pair of the classes `keys_unavailable`, `unknown_kid`, `expired`, `invalid`, in both sequences, and a pair with the same class.
 - Then: the higher class wins. For the same class, the first argument wins.
+- Also: the fold of `higher` over four errors in the sequence `invalid` (`a`), `unknown_kid` (`b`), `keys_unavailable` (`c`), `unknown_kid` (`d`) gives `keys_unavailable` with `Issuer = "c"`. The fold over three `invalid` errors gives `Issuer` of the first.
 - Rules: BR-MIA-34.
 
 **TC-MIA-051: A valid token.** Unit, `pkg/jwtauth`.
@@ -383,9 +384,9 @@ The change breaks or replaces these tests of the current code. Change them in th
 - Rules: BR-MIA-35, BR-MIA-38, BR-MIA-39.
 
 **TC-MIA-058: The candidates of one token share one wait.** Unit, `pkg/jwtauth`.
-- Given: one F1 IdP, cold, gate held. Two `IssuerConfig` values with this IdP URL: `a` (audience `aud-a`) and `b` (audience `aud-b`). F3 with `maxWait = 500ms`.
+- Given: one F1 IdP, cold, gate held. Three `IssuerConfig` values with this IdP URL: `a` (audience `aud-a`), `b` (audience `aud-b`), and `c` (audience `aud-c`). F3 with `maxWait = 500ms`.
 - When: `Validate` of a token of the IdP.
-- Then: `ErrKeysUnavailable` with `Issuer = "a"` and `RetryAfter = 5s`, in 500 ms to 900 ms (not 1 s or more: the second candidate does not wait again).
+- Then: `ErrKeysUnavailable` with `Issuer = "a"` and `RetryAfter = 5s`, in 500 ms to 900 ms. Without one shared deadline, the call takes 1.5 s or more (500 ms for each candidate).
 - Rules: BR-MIA-31, BR-MIA-34, BR-MIA-51.
 
 ## 4. Key cache (`pkg/jwtauth`, unit)
@@ -484,16 +485,20 @@ All tests of this section use F1, F2, and F3 unless the test gives other values.
 - Then: the first call succeeds with the old keys after one failed fetch (case 5 of BR-MIA-50: `lastErr` is nil, so the request waits for the refresh, and the refresh fails). The second call succeeds at once with the old keys, and starts one fetch without a wait (`lastErr` is not nil). The third gives `ErrKeysUnavailable`.
 - Rules: BR-MIA-42, BR-MIA-48, BR-MIA-53. NFR-MIA-R2.
 
-**TC-MIA-086: An empty key set is a failure.** Unit.
-- Given: warm cache. `idp.SetJWKSBody({"keys":[]})`. Advance TTL + 1s, then a request, then let the fetch end.
-- Then: F7 WARN `error` contains `jwks: fetch returned no keys`. Requests with `k1` still succeed.
+**TC-MIA-086: An empty key set removes the keys.** Unit. F8 with `WithMetrics(reg, "auth")`.
+- Row 1: warm cache with `k1`. `idp.SetJWKSBody({"keys":[]})`. Advance 0.8 × TTL + 1s. One `k1` request (it succeeds with the old keys and starts a fetch). Wait until F1 has one more JWKS hit and the fetch completed.
+  - Then: the next `k1` request gives `ErrKeysUnavailable` with `RetryAfter = 30s` (no fetch runs, cooldown), not `ErrUnknownKID`. F7 has a WARN `jwks keys empty` and no ERROR `jwks keys expired`. `auth_jwks_fetch_total{result="success"}` increased by 1.
+  - Then: `idp.SetJWKSBody(nil)` (the JWKS with `k1` again). Advance 31 s. A `k1` request succeeds after 1 new JWKS hit.
+- Row 2: warm cache with `k1`. `idp.SetJWKSBody({"keys":[{"kty":"XYZ","kid":"u"}]})` (only a key type that jwx does not support). Advance TTL + 1s. One `k1` request.
+  - Then: success with the old keys. F7 has a WARN `jwks fetch failed`. The fetch is a failure, and the old keys stay.
 - Rules: BR-MIA-48.
 
-**TC-MIA-087: Results that are not a key set are failures.** Unit (internal test of `fetchKeys` and `publish`). Rows of the `fetch` function result:
+**TC-MIA-087: Fetch results: failures, and the empty set.** Unit (internal test of `fetchKeys` and `publish`). Rows of the `fetch` function result:
 
 | `fetch` returns | `lastErr` text |
 |---|---|
 | `nil, nil` | `jwks: fetch returned no keys` |
+| `jwk.NewSet()` (zero keys), `nil` | no error: `publish` stores the empty set with `kids` empty and `lastErr` nil |
 | `"x", nil` | `jwks: key provider returned string, want jwk.Set` |
 | `nil, errors.New("boom")` | `jwks: fetch <issuerURL>: boom` |
 
@@ -917,7 +922,7 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 | BR-MIA-50 | 070, 072, 073, 084, 088, 092, 099 |
 | BR-MIA-51 | 058, 070, 072, 077, 084, 099 |
 | BR-MIA-52 | 097 |
-| BR-MIA-53 | 077, 078, 085, 088, 089, 090, 099 |
+| BR-MIA-53 | 077, 078, 085, 086, 088, 089, 090, 099 |
 | BR-MIA-54 | 087, 094 |
 | BR-MIA-55 | 095 |
 | BR-MIA-56 | 096, 122 |
@@ -928,7 +933,7 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 | BR-MIA-63 | 112, 134 |
 | BR-MIA-70 | 135, 136 |
 | BR-MIA-71 | 135, 137 |
-| BR-MIA-72 | 073, 075, 101, 102 |
+| BR-MIA-72 | 073, 075, 086, 101, 102 |
 | BR-MIA-76 | 018, 121, 130, 137, 138 |
 | BR-MIA-77 | 040, 100, 103 |
 | BR-MIA-78 | 100, 120, 137 |

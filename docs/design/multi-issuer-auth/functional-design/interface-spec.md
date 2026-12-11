@@ -192,6 +192,7 @@ The logger is the one that the caller gives with `WithLogger`. In OpenTAMS it is
 |---|---|---|
 | `jwks fetch failed` | WARN | `issuer` (name), `issuer_url`, `error` (at most 1,024 bytes, BR-MIA-72), `duration_ms` |
 | `jwks fetch panicked` | ERROR | `issuer`, `issuer_url`, `panic` (the value as `%v`), `stack` (`debug.Stack()` as a string) |
+| `jwks keys empty` | WARN | `issuer`, `issuer_url`. The IdP published a key set with zero keys. The issuer has no usable keys until the IdP publishes keys again (BR-MIA-48). |
 | `jwks keys updated` | INFO if the `kid` set changed, else DEBUG | `issuer`, `issuer_url`, `kids` (a sorted list of strings. A key without `kid` appears as `""`.) |
 | `jwks keys expired` | ERROR | `issuer`, `issuer_url`, `last_success` (RFC 3339 time), `last_error` |
 
@@ -325,7 +326,7 @@ Zero issuers is not an error. Then `Validate` returns `malformed` or `no_match` 
 | The JWKS body is more than 1 MiB | contains `jwks: response body exceeds 1 MiB` (BR-MIA-45) |
 | The fetch panicked | `jwks: fetch panicked: <value>` |
 | The provider returned a type that is not `jwk.Set` | `jwks: key provider returned <type>, want jwk.Set` |
-| The set is nil or has zero keys | `jwks: fetch returned no keys` |
+| The provider returned a nil set and no error | `jwks: fetch returned no keys` |
 | A different error (discovery, HTTP status, issuer mismatch, timeout, parse) | `jwks: fetch <issuerURL>: <error of the v3 provider>` |
 
 ### 8.5 Fixed values (unexported constants)
@@ -350,7 +351,7 @@ The items:
 2. **Breaking: Helm values.** `auth.internal.enabled`, `auth.internal.issuerURL`, `auth.internal.audience`, and `auth.internal.allowedSubjects` are replaced by the list `auth.internal.issuers`. The chart does not stop on the old keys. They have no effect.
 3. **Breaking: `AUTH_JWKS_TTL` limits.** The value must be from 30 s to 1 h. A value outside this range stops the server at startup.
 4. **Changed: errors reach the client.** A token that is not on the allowlist gets 403 `forbidden`. An expired token gets 401 `token-expired`. Before, both got 401 `unauthorized` "authentication failed".
-5. **Changed: an IdP outage gives 503.** If the server has no usable keys for the issuer of a token, the response is 503 `dependency-unavailable` with `Retry-After`. This also applies to the external issuer. Before, the response was 401. Clients must obey `Retry-After` and add their own random delay.
+5. **Changed: an IdP outage gives 503.** If the server has no usable keys for the issuer of a token, the response is 503 `dependency-unavailable` with `Retry-After`. An IdP that publishes a key set with zero keys gets the same result at once: the server drops the old keys of that issuer. This also applies to the external issuer. Before, the response was 401. Clients must obey `Retry-After` and add their own random delay.
 6. **Changed: key rotation.** A token with a new `kid` makes the server get the keys again, at most once each 30 s for each issuer. When the keys are older than `AUTH_JWKS_TTL`, a request waits up to 2 s for new keys. Thus a key that the IdP removed stops being accepted within one TTL while the IdP is available. After a failed fetch, requests do not wait: they use the old keys until the next successful fetch, for at most 4 × `AUTH_JWKS_TTL`.
 7. **Changed: `gc` and `migrate` need fewer variables.** They no longer require the authentication, TLS, idempotency, or (for `migrate`) object-store variables.
 8. **Changed: `/health/details`** no longer has a `jwtauth` component. It never had one in practice.

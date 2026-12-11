@@ -62,7 +62,7 @@ Older designs that this design changes: [`../internal-auth/`](../internal-auth/)
 | Key cache | The cache of signing keys of one issuer (BR-MIA-40). |
 | Snapshot | One immutable value of a key cache: the key set and its times (BR-MIA-41). |
 | Fresh, due, stale, expired | The four states of a key set (BR-MIA-42). Due: a request starts a background refresh. Stale: a request waits for a refresh, and uses the old keys only if the refresh fails. |
-| Usable keys | A snapshot with a key set, before its stale limit. |
+| Usable keys | A snapshot with a key set of one or more keys, before its stale limit. |
 | Stale limit | 4 × TTL after the last successful fetch. After it, the keys are not usable. |
 | Fetch | One OIDC discovery request and one JWKS request for one issuer (BR-MIA-43). |
 | Cooldown | 30 s after each fetch, in which no new fetch starts for that issuer (BR-MIA-49). |

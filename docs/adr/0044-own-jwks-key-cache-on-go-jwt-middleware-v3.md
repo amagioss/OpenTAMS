@@ -45,7 +45,7 @@ The cache:
 4. Runs at most one fetch for each issuer (`singleflight.DoChan`). A request waits for it for at most 2 s.
 5. Starts a 30 s cooldown after each fetch, success or failure.
 6. Has no timer. A request starts each fetch: in the background without a wait after 0.8 × TTL, with a wait after TTL (the request uses the old keys if this refresh fails or is slow, and at once with no wait if a fetch failed since the last success), and with a wait when the keys are missing or a token has an unknown `kid`.
-7. Keeps the last keys during an outage, up to 4 × TTL.
+7. Keeps the last keys during an outage, up to 4 × TTL. A successful response with zero keys is not an outage: it replaces the keys, and the issuer then gets 503 until the IdP publishes keys again.
 8. Recovers a panic in the fetch, logs it, and starts the cooldown.
 9. Gives a class for each failure: no keys (503 with `Retry-After: 5` or `30`), unknown `kid` (401), and others.
 

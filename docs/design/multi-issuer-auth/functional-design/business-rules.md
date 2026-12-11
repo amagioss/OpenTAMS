@@ -191,7 +191,7 @@ Before it verifies a token, `Validate` reads the token without verification: the
 *Decision: route by `iss` with a map. Rationale: the cost of a request does not increase with the number of issuers, and a slow IdP cannot delay the tokens of a different issuer. Rejected: try each issuer in sequence (today: a token for issuer k first goes through issuers 1 to k−1, and each of them can wait on a key fetch).*
 
 ### BR-MIA-31: Names are unique, and issuer URLs can repeat
-`jwtauth.New` and `jwtauth.NewWithOptions` return an error if two `IssuerConfig` values have the same `Name`. Two values can have the same `IssuerURL` (for example, the external issuer and an internal entry on one IdP with two audiences). Then both are candidates for that `iss`, in registration sequence.
+`jwtauth.New` and `jwtauth.NewWithOptions` return an error if two `IssuerConfig` values have the same `Name`. Multiple values can have the same `IssuerURL` (for example, the external issuer and an internal entry on one IdP with two audiences). Then each of them is a candidate for that `iss`, in registration sequence. The number of candidates for one `iss` has no limit. The rules of this design must not depend on a maximum number of candidates.
 
 ### BR-MIA-32: The validator puts each failure into one class
 | Class (`ErrCode`) | Condition |
@@ -210,8 +210,8 @@ The classes `malformed` and `no_match` never cause a key fetch.
 ### BR-MIA-33: `expired` applies only to a routed token
 `Validate` returns `ErrExpired` only if the token has a candidate, the candidate has usable keys, and the candidate rejected the token. The expiry test uses the `exp` claim of the unverified payload, as the current `isExpiredToken` does. A token with an unknown `iss` and a past `exp` gets `no_match`, not `expired`.
 
-### BR-MIA-34: With two candidates, one result wins
-If a token has two or more candidates, `Validate` examines them in registration sequence and returns the first success. If no candidate succeeds, it returns the error of the highest class in this sequence: `keys_unavailable`, `unknown_kid`, `expired`, `invalid`. If two candidates have the same class, the error of the earlier candidate wins. Its `Issuer` field names that candidate.
+### BR-MIA-34: With multiple candidates, one result wins
+If a token has multiple candidates, `Validate` examines them in registration sequence and returns the first success. If no candidate succeeds, it returns the error of the highest class in this sequence: `keys_unavailable`, `unknown_kid`, `expired`, `invalid`. If two candidates have the same class, the error of the earlier candidate wins. Its `Issuer` field names that candidate.
 
 ### BR-MIA-35: Each issuer has one signature algorithm
 `IssuerConfig` has a field `Algorithm` of type string. The zero value means `RS256`. The permitted values are `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, `ES512`, and `EdDSA`. For a different value, including each `HS*` value, `New` returns an error. OpenTAMS does not expose this field. It always uses `RS256`.
@@ -277,7 +277,7 @@ Let TTL be the cache TTL (`AUTH_JWKS_TTL` in OpenTAMS). After a successful fetch
 | Stale | T + TTL ≤ now < T + 4 × TTL | Yes, if the refresh does not give new keys | If no fetch failed since the last success (`lastErr` is nil): start a refresh or join the running one, and wait for it (BR-MIA-50 case 5, BR-MIA-51). After the wait, use the new keys. If the refresh failed, or did not complete in the wait, use the old keys. If a fetch failed since the last success: use the old keys at once, and start a fetch if the cooldown permits, with no wait. If the cooldown blocks a new refresh and no refresh runs, use the old keys at once, with no wait. |
 | Expired | now ≥ T + 4 × TTL | No | As "no usable keys" (BR-MIA-50 case 2): start a fetch or join the running one, and wait for it. The result is 503 only if no keys are usable after the wait (BR-MIA-53). |
 
-`refreshAt = T + 0.8 × TTL`. `expiresAt = T + TTL`. `staleUntil = T + 4 × TTL`. "Usable keys" means: the snapshot has a key set, and now < `staleUntil`.
+`refreshAt = T + 0.8 × TTL`. `expiresAt = T + TTL`. `staleUntil = T + 4 × TTL`. "Usable keys" means: the snapshot has a key set with one or more keys, and now < `staleUntil`.
 
 *Decision: a stale limit of 4 × TTL (1 h at the default TTL). Rationale: requests continue during a short IdP outage. A removed key stops being trusted after a known time. Rejected: 10 × TTL (2.5 h of trust in a removed key). Rejected: no limit.*
 
@@ -317,10 +317,14 @@ The publish step always runs after a fetch. It makes the new snapshot from the o
 
 | Fetch result | New snapshot |
 |---|---|
-| Success: a `jwk.Set` with one or more keys | The new set. `fetchedAt = now`, `refreshAt = now + 0.8 × TTL`, `expiresAt = now + TTL`, `staleUntil = now + 4 × TTL`, `cooldownUntil = now + 30 s`, `lastErr = nil`. |
-| Failure: an error, a recovered panic (BR-MIA-54), a nil set, a set with zero keys, or a value that is not a `jwk.Set` | The old set, `fetchedAt`, `refreshAt`, `expiresAt`, and `staleUntil`. `cooldownUntil = now + 30 s`. `lastErr` = the error. |
+| Success: a `jwk.Set` with one or more keys, or with zero keys | The new set. `fetchedAt = now`, `refreshAt = now + 0.8 × TTL`, `expiresAt = now + TTL`, `staleUntil = now + 4 × TTL`, `cooldownUntil = now + 30 s`, `lastErr = nil`. |
+| Failure: an error, a recovered panic (BR-MIA-54), a nil set, or a value that is not a `jwk.Set` | The old set, `fetchedAt`, `refreshAt`, `expiresAt`, and `staleUntil`. `cooldownUntil = now + 30 s`. `lastErr` = the error. |
 
 A failure never replaces a key set. A failure never extends `staleUntil`.
+
+A set with zero keys is a success. It replaces the old keys, and the issuer then has no usable keys: each request gets 503 (BR-MIA-53), and each request after the cooldown starts a new fetch. When the IdP publishes keys again, the issuer works again within about 30 s. A JWKS whose keys all have a key type that jwx does not support is a failure: the v3 provider then returns the parse error (`jwks/provider.go:152-166`), and the old keys stay.
+
+*Decision: a set with zero keys removes the keys. Rationale: the IdP decides which keys are valid. An empty set lets it revoke all keys at once. The other libraries do the same: go-oidc replaces its cache with the empty list (`oidc/jwks.go:221-223`), jwkset replaces all keys "in case of key revocation" (`storage.go:288`), and the v3 provider returns an empty set as valid. Rejected: keep the old keys (an IdP cannot revoke all keys for up to 4 × TTL). Cost: an IdP that publishes an empty set by mistake makes its issuer give 503 at once.*
 
 ### BR-MIA-49: After each fetch, a cooldown of 30 s starts
 After each completed fetch, success or failure, no new fetch starts for that issuer until `cooldownUntil`. This applies to all triggers of BR-MIA-50.
@@ -331,7 +335,7 @@ After each completed fetch, success or failure, no new fetch starts for that iss
 A fetch starts only if no fetch runs for that issuer and now ≥ `cooldownUntil`:
 
 1. **Prefetch.** `Prefetch(ctx)` starts one fetch for each issuer and returns at once (BR-MIA-56).
-2. **No usable keys.** A request routed to the issuer finds no usable keys (no key set yet, or expired keys).
+2. **No usable keys.** A request routed to the issuer finds no usable keys (no key set yet, a key set with zero keys, or expired keys).
 3. **Due keys.** A request routed to the issuer finds keys in the state "due" (BR-MIA-42). The request uses the keys and does not wait.
 4. **Kid miss.** A request routed to the issuer has the correct `alg` (BR-MIA-38) and a `kid` that is not in the usable keys.
 5. **Stale keys.** A request routed to the issuer finds keys in the state "stale" (BR-MIA-42). The request waits only if no fetch failed since the last success (BR-MIA-51).
@@ -343,7 +347,7 @@ In cases 2, 4, and 5 of BR-MIA-50, a request waits for the running fetch, also i
 
 In case 5, the request waits only if `lastErr` of the snapshot is nil. If `lastErr` is not nil (a fetch failed since the last success), the request starts a fetch if the cooldown permits, does not wait for it, and uses the stale keys at once. Cases 2 and 4 always wait as described.
 
-`Validate` sets one wait deadline for each token: 2 s after `Validate` starts. All candidates of the token (BR-MIA-31) use this deadline. Thus a token with two candidates also waits at most 2 s in total. If the deadline has passed, a candidate does not wait.
+`Validate` sets one wait deadline for each token: 2 s after `Validate` starts. All candidates of the token (BR-MIA-31) use this deadline. Thus a token waits at most 2 s in total, for any number of candidates. If the deadline has passed, a candidate does not wait.
 
 After the wait, the request reads the snapshot again.
 
@@ -430,9 +434,10 @@ This rule implements REQ-SEC-12, which the code does not obey today: no log line
 |---|---|---|
 | A fetch failed | WARN | `jwks fetch failed` |
 | A fetch panicked | ERROR | `jwks fetch panicked` |
+| A fetch succeeded with zero keys | WARN | `jwks keys empty` (in place of `jwks keys updated`) |
 | A fetch succeeded, and the set of `kid` values changed | INFO | `jwks keys updated` |
 | A fetch succeeded, and the set of `kid` values did not change | DEBUG | `jwks keys updated` |
-| A request has no usable keys after the wait, and the snapshot has an old key set (the stale limit passed) | ERROR | `jwks keys expired` |
+| A request has no usable keys after the wait, and the snapshot has an old key set with keys (the stale limit passed) | ERROR | `jwks keys expired` |
 
 The fields are in the interface specification, section 5.2. The first successful fetch counts as a change.
 

@@ -22,7 +22,7 @@ The `issuer` label and the `auth_issuer` log field hold the configured name: `ex
 1. Find the issuer name in the `issuer` label of the alert.
 2. Read the logs of a `serve` pod: `kubectl -n <ns> logs deploy/<fullname> | grep '"jwks '`. Find `jwks fetch failed` for that issuer. The `error` field gives the cause.
 3. If the error contains `context deadline exceeded` or a connection error, the pod cannot get to the IdP. Examine the network policy, the egress proxy (`HTTPS_PROXY`, `NO_PROXY`), and DNS. Go to step 6.
-4. If the error contains `issuer mismatch`, go to A5.
+4. If the error contains `issuer mismatch`, go to A5. If the log has `jwks keys empty` for the issuer, the IdP publishes a key set with zero keys, and the server trusts no key of that issuer. Contact the owner of the IdP. When the IdP publishes keys again, requests succeed again within about 30 s.
 5. If the error contains `received HTTP` or `request returned status`, the IdP answered with an error. Contact the owner of the IdP.
 6. From a pod in the same namespace and network policy, get `<issuerURL>/.well-known/openid-configuration`, then the `jwks_uri` of that document.
 7. If the alert is `AuthJWKSFetchPanic`, find `jwks fetch panicked`. Record the `panic` and `stack` fields, and open a bug report. The server stays up, and it tries again after 30 s.

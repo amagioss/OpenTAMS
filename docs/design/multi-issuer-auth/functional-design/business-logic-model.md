@@ -329,7 +329,7 @@ func (c *keyCache) keys(ctx context.Context, kid string, hasKID bool, deadline t
 ```
 
 1. `s := c.cur.Load()`. `now := c.now()`.
-2. `usable := s.set != nil && now.Before(s.staleUntil)`.
+2. `usable := s.set != nil && len(s.kids) > 0 && now.Before(s.staleUntil)`. Use `len(s.kids)`, not a method of `s.set`: `kids` has one item for each key.
 3. `hit := usable && (!hasKID || hasKey(s.set, kid))`. `hasKey` uses `set.LookupKeyID(kid)`.
 4. If `hit` and `now.Before(s.refreshAt)`, return `s.set`. (Fresh.)
 5. If `hit` and `now.Before(s.expiresAt)`, call `c.trigger(ctx)` and do not wait. Return `s.set`. (Due: BR-MIA-50 case 3.)
@@ -338,7 +338,7 @@ func (c *keyCache) keys(ctx context.Context, kid string, hasKID bool, deadline t
 8. `s = c.cur.Load()`. `now = c.now()`. Compute `usable` again.
 9. If `usable`: if `hasKID && !hasKey(s.set, kid)`, return `unknown_kid`. Else return `s.set`. (Stale keys are still usable here. Thus after a failed or slow refresh, the request uses the old keys: BR-MIA-42.)
 10. Else (no usable keys):
-    1. If `s.set != nil` and `c.expiredLogged.CompareAndSwap(false, true)`, write `jwks keys expired` (BR-MIA-72). `last_error` is `s.lastErr.Error()` cut to 1,024 bytes, or `""` if `s.lastErr` is nil.
+    1. If `len(s.kids) > 0` (an old key set with keys, past the stale limit) and `c.expiredLogged.CompareAndSwap(false, true)`, write `jwks keys expired` (BR-MIA-72). A set with zero keys does not write this line. `last_error` is `s.lastErr.Error()` cut to 1,024 bytes, or `""` if `s.lastErr` is nil.
     2. If `c.inFlight.Load()`, return `keys_unavailable` with `RetryAfter: c.tm.retryInFlight`. Else with `RetryAfter: c.tm.retryIdle`.
 
 A kid miss (case 4) waits also when `s.lastErr != nil`: step 6 applies only to a token whose `kid` is in the stale keys. The cooldown limits these waits to one fetch each 30 s.
@@ -403,11 +403,7 @@ func (c *keyCache) fetchKeys(ctx context.Context) (set jwk.Set, kids []string, e
 		err = fmt.Errorf("jwks: key provider returned %T, want jwk.Set", raw)
 		return
 	}
-	if s.Len() == 0 {
-		err = errNoKeys
-		return
-	}
-	kids = sortedKIDs(s) // a key without kid gives ""
+	kids = sortedKIDs(s) // a key without kid gives ""; zero keys gives an empty slice, not an error (BR-MIA-48)
 	set = s
 	return
 }
@@ -430,7 +426,7 @@ func (c *keyCache) publish(set jwk.Set, kids []string, err error, dur time.Durat
 4. Else: `cp := *old`. `cp.cooldownUntil = now + cooldown`. `cp.lastErr = err`. `next := &cp`.
 5. `c.cur.Store(next)`.
 6. Metrics: `jwks_fetch_total{result}` (`success`, `panic` if `errors.Is(err, errFetchPanicked)`, else `error`), `jwks_fetch_duration_seconds` with `dur`, and on success `jwks_last_success_timestamp_seconds` = `now.Unix()`.
-7. Logs: on success, `jwks keys updated` at INFO if `!slices.Equal(old.kids, kids) || old.set == nil`, else at DEBUG, and `c.expiredLogged.Store(false)`. On an error that is not a panic, `jwks fetch failed` at WARN with the error text cut to 1,024 bytes (BR-MIA-72).
+7. Logs: on success with `len(kids) == 0`, `jwks keys empty` at WARN. On another success, `jwks keys updated` at INFO if `!slices.Equal(old.kids, kids) || old.set == nil`, else at DEBUG. On each success, `c.expiredLogged.Store(false)`. On an error that is not a panic, `jwks fetch failed` at WARN with the error text cut to 1,024 bytes (BR-MIA-72).
 
 `publish` must not panic. Do not call methods of `set` in `publish`.
 
