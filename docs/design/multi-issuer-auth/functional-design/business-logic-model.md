@@ -100,7 +100,7 @@ Algorithm:
    5. Decode a second time into a `yaml.Node`. If that call does not return `io.EOF`, return the "exactly one YAML document" error.
 3. **Rules.** Apply BR-MIA-04 to `f.Internal`, in index sequence. Collect all errors. Return `errors.Join` of them. Use the texts of interface specification section 2.3. Each text starts with `AUTH_ISSUERS_FILE: `.
    - Rule 2 (DNS label): `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`, as a package-level `regexp.MustCompile`.
-   - Rule 4: `u, err := url.Parse(s)`. The URL passes if `err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""`.
+   - Rule 4: `u, err := url.Parse(s)`. The URL passes if `err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && !strings.ContainsAny(s, "?#") && u.String() == s`.
    - Rules 3 and 5: keep a map from value to first index.
    - Rule 8: only if `extURL != ""`.
    - An entry with an empty `name` gets only `internal[<i>]` in its errors.
@@ -186,6 +186,7 @@ Remove `newValidatorFn` (`jwtauth.go:69-72` today) and `namedValidator`. Keep th
 type MultiIssuerValidator struct {
 	byURL   map[string][]*issuer // key: IssuerURL.String()
 	ordered []*issuer            // registration sequence
+	maxWait time.Duration        // 2s; the wait deadline of each token (BR-MIA-51)
 }
 
 type issuer struct {
@@ -199,6 +200,7 @@ type snapshot struct {
 	set           jwk.Set // github.com/lestrrat-go/jwx/v3/jwk; nil before the first success
 	kids          []string
 	fetchedAt     time.Time
+	refreshAt     time.Time // fetchedAt + ttl*4/5
 	expiresAt     time.Time
 	staleUntil    time.Time
 	cooldownUntil time.Time
@@ -231,10 +233,12 @@ type timings struct {
 
 The constructor stores `&snapshot{}` in `cur`. Thus `cur.Load()` is never nil, and the zero `cooldownUntil` lets the first fetch start.
 
+Make the times of a snapshot only from `c.now()` and `Add`. Do not store the result of `UTC()`, `In()`, `Round()`, or `Truncate()`: these remove the monotonic clock reading (`go doc time`), and then a change of the system clock changes the state of the keys. Use `UTC()` only for the text of a log field or the value of a metric.
+
 ### 4.3 `NewWithOptions`
 
-1. Apply the options over the defaults. If the TTL is 0 or less, return the error.
-2. If `WithMetrics` was given, register the metrics. Make the gauge series of each issuer with the value 0.
+1. Apply the options over the defaults. If the TTL is 0 or less, return the error. Store the `maxWait` of the timings in `MultiIssuerValidator.maxWait`.
+2. If `WithMetrics` was given, register the metrics. Make the gauge series of each issuer, and the `jwks_fetch_total` series of each issuer for `success`, `error`, and `panic`, with the value 0 (BR-MIA-77).
 3. Make the HTTP client: the given client or `&http.Client{}`. Copy the client struct, and set its `Transport` to `bodyLimitTransport{base: <the transport of the client, or a clone of http.DefaultTransport>, limit: 1 << 20}`.
 4. For each `IssuerConfig`, in sequence:
    1. Examine `Name` (not empty, not a duplicate), `IssuerURL` (not nil), and `Algorithm` (BR-MIA-35). Return the errors of interface specification section 8.3.
@@ -279,9 +283,10 @@ func (m *MultiIssuerValidator) Validate(ctx context.Context, raw string) (*Valid
 	if ti.iss == "" || len(cands) == 0 {
 		return nil, &ValidationError{Code: ErrNoMatch}
 	}
+	deadline := time.Now().Add(m.maxWait) // one wait deadline for all candidates (BR-MIA-51)
 	var worst *ValidationError
 	for _, is := range cands {
-		tok, verr := is.validate(ctx, raw, ti)
+		tok, verr := is.validate(ctx, raw, ti, deadline)
 		if verr == nil {
 			return tok, nil
 		}
@@ -294,7 +299,7 @@ func (m *MultiIssuerValidator) Validate(ctx context.Context, raw string) (*Valid
 `issuer.validate`:
 
 1. If `ti.alg != is.alg`, return `invalid` (BR-MIA-38).
-2. `set, verr := is.cache.keys(ctx, ti.kid, ti.hasKID)` (section 4.6). If `verr != nil`, return it (`keys_unavailable` or `unknown_kid`).
+2. `set, verr := is.cache.keys(ctx, ti.kid, ti.hasKID, deadline)` (section 4.6). If `verr != nil`, return it (`keys_unavailable` or `unknown_kid`).
 3. `res, err := is.validator.ValidateToken(context.WithValue(ctx, keySetKey{}, set), raw)`.
 4. If `err != nil`: if `ti.hasExp && time.Now().After(ti.exp)`, return `expired`. Else return `invalid`. Use the real clock (`time.Now`), because jwx uses it too. The test clock of section 4.10 applies only to the cache.
 5. Else: `vc := res.(*validator.ValidatedClaims)`. Return `&ValidatedToken{Subject: vc.RegisteredClaims.Subject, MatchedIssuer: is.cfg.Name}`.
@@ -320,19 +325,25 @@ func keySetFromContext(ctx context.Context) (any, error) {
 ### 4.6 `keyCache.keys`
 
 ```go
-func (c *keyCache) keys(ctx context.Context, kid string, hasKID bool) (jwk.Set, *ValidationError)
+func (c *keyCache) keys(ctx context.Context, kid string, hasKID bool, deadline time.Time) (jwk.Set, *ValidationError)
 ```
 
 1. `s := c.cur.Load()`. `now := c.now()`.
 2. `usable := s.set != nil && now.Before(s.staleUntil)`.
-3. If `s.set != nil && !usable`, and `c.expiredLogged.CompareAndSwap(false, true)`, write `jwks keys expired` (BR-MIA-72).
-4. `hit := usable && (!hasKID || hasKey(s.set, kid))`. `hasKey` uses `set.LookupKeyID(kid)`.
-5. If `hit` and `now.Before(s.expiresAt)`, return `s.set`. (Fresh.)
-6. If `hit` (stale), call `c.trigger(ctx)` and do not wait. Return `s.set`.
-7. Else (no usable keys, or a kid miss): `ch := c.trigger(ctx)`. If `ch != nil`, wait for the first of: `<-ch`, a timer of `c.tm.maxWait`, `<-ctx.Done()`. Stop the timer.
+3. `hit := usable && (!hasKID || hasKey(s.set, kid))`. `hasKey` uses `set.LookupKeyID(kid)`.
+4. If `hit` and `now.Before(s.refreshAt)`, return `s.set`. (Fresh.)
+5. If `hit` and `now.Before(s.expiresAt)`, call `c.trigger(ctx)` and do not wait. Return `s.set`. (Due: BR-MIA-50 case 3.)
+6. If `hit` and `s.lastErr != nil` (stale keys, and a fetch failed since the last success: BR-MIA-50 case 5), call `c.trigger(ctx)` and do not wait. Return `s.set`.
+7. Else (stale keys with `s.lastErr == nil`, no usable keys, or a kid miss: cases 5, 2, and 4): `ch := c.trigger(ctx)`. If `ch != nil` and `d := time.Until(deadline); d > 0`, wait for the first of: `<-ch`, a timer of `d`, `<-ctx.Done()`. Stop the timer. If `ch == nil` (the cooldown blocks a fetch, and no fetch runs), do not wait.
 8. `s = c.cur.Load()`. `now = c.now()`. Compute `usable` again.
-9. If `usable`: if `hasKID && !hasKey(s.set, kid)`, return `unknown_kid`. Else return `s.set`.
-10. Else: if `c.inFlight.Load()`, return `keys_unavailable` with `RetryAfter: c.tm.retryInFlight`. Else with `RetryAfter: c.tm.retryIdle`.
+9. If `usable`: if `hasKID && !hasKey(s.set, kid)`, return `unknown_kid`. Else return `s.set`. (Stale keys are still usable here. Thus after a failed or slow refresh, the request uses the old keys: BR-MIA-42.)
+10. Else (no usable keys):
+    1. If `s.set != nil` and `c.expiredLogged.CompareAndSwap(false, true)`, write `jwks keys expired` (BR-MIA-72). `last_error` is `s.lastErr.Error()` cut to 1,024 bytes, or `""` if `s.lastErr` is nil.
+    2. If `c.inFlight.Load()`, return `keys_unavailable` with `RetryAfter: c.tm.retryInFlight`. Else with `RetryAfter: c.tm.retryIdle`.
+
+A kid miss (case 4) waits also when `s.lastErr != nil`: step 6 applies only to a token whose `kid` is in the stale keys. The cooldown limits these waits to one fetch each 30 s.
+
+The wait timer of step 7 uses the real clock (`time.Until`), as the deadline does. The test clock (section 4.10) controls only the times of the snapshot.
 
 ### 4.7 Trigger, refresh, fetch, and publish
 
@@ -363,7 +374,7 @@ func (c *keyCache) refresh(ctx context.Context) {
 }
 ```
 
-The `DoChan` channel has a buffer of 1 (`singleflight.go:122`). Thus a caller that does not read it (step 6 of section 4.6, and `Prefetch`) does not block a goroutine.
+The `DoChan` channel has a buffer of 1 (`singleflight.go:122`). Thus a caller that does not read it (steps 5, 6, and 7 of section 4.6, and `Prefetch`) does not block a goroutine.
 
 `refresh` stores the snapshot (in `publish`) before it returns. `DoChan` releases the waiters only after the function returns (BR-MIA-47). The deferred `inFlight.Store(false)` also runs before the release.
 
@@ -415,7 +426,7 @@ func (c *keyCache) publish(set jwk.Set, kids []string, err error, dur time.Durat
 
 1. If `err == nil && set == nil`, set `err = errNoKeys`.
 2. `old := c.cur.Load()`. `now := c.now()`.
-3. If `err == nil`: `next := &snapshot{set, kids, now, now + ttl, now + staleFactor*ttl, now + cooldown, nil}`.
+3. If `err == nil`: `next := &snapshot{set, kids, now, now + ttl*4/5, now + ttl, now + staleFactor*ttl, now + cooldown, nil}` (fields in the sequence of section 4.2).
 4. Else: `cp := *old`. `cp.cooldownUntil = now + cooldown`. `cp.lastErr = err`. `next := &cp`.
 5. `c.cur.Store(next)`.
 6. Metrics: `jwks_fetch_total{result}` (`success`, `panic` if `errors.Is(err, errFetchPanicked)`, else `error`), `jwks_fetch_duration_seconds` with `dur`, and on success `jwks_last_success_timestamp_seconds` = `now.Unix()`.
@@ -571,7 +582,7 @@ func SharedClient(c *http.Client) IdPOption        // add this server's certific
 
 func (p *IdP) IssuerURL() string                   // https://127.0.0.1:<port>
 func (p *IdP) Client() *http.Client                // trusts the test certificate
-func (p *IdP) AddKey(alg string) (kid string)      // RS256, PS256, ES256, EdDSA, and more
+func (p *IdP) AddKey(alg string) (kid string)      // "" means RS256; also PS256, ES256, EdDSA, and more
 func (p *IdP) RemoveKey(kid string)
 func (p *IdP) Sign(kid string, claims map[string]any, header map[string]any) string
 func (p *IdP) SignWith(key crypto.Signer, alg, kid string, claims, header map[string]any) string // key not published
@@ -588,7 +599,9 @@ func (p *IdP) SetHeader(key, value string)         // added to discovery and JWK
 func (p *IdP) Close()                              // stop the server now
 ```
 
-`Sign` sets `alg` from the key and `kid` from the argument. A `header` entry overrides them. A `nil` value removes the header field. Use the jwx v3 `jws` and `jwk` packages to sign and to build the JWKS.
+Key IDs: `NewIdP` makes the key `k1`. Each `AddKey` makes the next ID in sequence: `k2`, `k3`, and more. `RemoveKey` does not free an ID. `AddKey("")` makes an RS256 key. Tests that need the ID of a new key use the return value of `AddKey`.
+
+`Sign` sets `alg` from the key and `kid` from the argument. A `header` entry overrides them. A `nil` value removes the header field. `Sign` and `SignWith` build the compact JWS by hand: encode the header JSON and the claims JSON with `base64.RawURLEncoding`, join them with `.`, sign this text with the private key and the algorithm of the key, and append the encoded signature. Do not use `jws.Sign` of jwx for tokens: it always sets `alg` from the signing algorithm (`jws/signature_builder.go:60`) and `kid` from the key (`:64-69`), so a test cannot make a token with a wrong or absent `alg` (TC-MIA-055) or a `kid` that is not the key ID. Use the jwx v3 `jwk` package to build the JWKS.
 
 Rules:
 
@@ -606,6 +619,10 @@ Rules:
 | `run("jwtauth", c.opts.JWKS.Check)` | `health.go:161-163` |
 | Comment text about JWKS | `health.go:5`, `:100`, `:122` |
 | `fakeJWKSProbe`, `TestNew_NilJWKSIsAllowed` (TC-HLTH-03), `TestReady_DoesNotInvokeJWKSProbe` (TC-HLTH-08) | `health_test.go:28-32`, `:108-118`, `:192-` |
+| The `JWKS` field in `baseOpts` | `health_test.go:68` |
+| `TestDetails_OmitsJWKSWhenNil` (TC-HLTH-13) | `health_test.go:316-333` |
+
+Change `TestDetails_AllHealthyComponents` (TC-HLTH-12, `health_test.go:293-313`): it expects the components `metastore`, `objectstore`, and `jwtauth`. After the change it expects only `metastore` and `objectstore`, and it asserts that `jwtauth` is absent.
 
 TC-HLTH-08 asserted that `Ready` does not call JWKS. After the removal, the health package has no JWKS. TC-MIA-160 asserts the same fact at the HTTP level.
 
@@ -626,10 +643,10 @@ After `go mod tidy`, `go.mod` must not contain `github.com/auth0/go-jwt-middlewa
 | `values.yaml:60-72` | Replace `auth.internal` with the block of interface specification section 3. |
 | `values.schema.json:84-105` | The schema of BR-MIA-83. |
 | `templates/_helpers.tpl:119-126` | Remove the `fail` checks for `auth.internal` (BR-MIA-84). Keep the `auth.external` checks. |
-| `templates/_helpers.tpl:164-168` | Remove the `AUTH_INTERNAL_*` entries from `opentams.env`. Do not add `AUTH_ISSUERS_FILE` to this helper: `gc-deployment.yaml` and `migrate-job.yaml` use it too. |
+| `templates/_helpers.tpl:167-172` | Remove the `if .Values.auth.internal.enabled` block with the `AUTH_INTERNAL_*` entries from `opentams.env`. Keep the `AUTH_EXTERNAL_*` entries at `:164-165`. Do not add `AUTH_ISSUERS_FILE` to this helper: `gc-deployment.yaml` and `migrate-job.yaml` use it too. |
 | `templates/auth-configmap.yaml` | New (section 10.1). |
 | `templates/deployment.yaml` | Env, volume, mount, and annotation (section 10.2). |
-| `templates/NOTES.txt:35-36` | One line for each issuer: `<name>: <issuerURL>`. |
+| `templates/NOTES.txt:35-41` (the `if .Values.auth.internal.enabled` block, with its `else` and `end`) | One line for each issuer: `<name>: <issuerURL>`. |
 | `examples/internal-client.yaml` | Use `auth.internal.issuers`. |
 | `ci/full-values.yaml` | One list with two issuers. |
 | `README.md:118-139`, `:205-208` | The list, the checklist and the caveat of interface specification section 10, and the section "Upgrading from one internal issuer". |

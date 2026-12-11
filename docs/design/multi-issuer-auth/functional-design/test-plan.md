@@ -8,7 +8,7 @@ status: Proposed
 
 ## 0. Rules for these tests
 
-- Write each test before its code. The test must first fail for the correct reason (AGENTS.md, CONTRIBUTING.md). For the middleware bug (TC-MIA-131), first run the test against the current code and record that it gets 401 `unauthorized` "authentication failed".
+- Write each test before its code. The test must first fail for the correct reason (AGENTS.md, CONTRIBUTING.md). For the middleware bug (TC-MIA-131), first record the current behaviour with the current signature `middleware.Auth(p)`: a stub provider that returns `apperror.New(apperror.ErrForbidden, "x")` gets 401 `unauthorized` "authentication failed", not 403. Write this as row 0 of TC-MIA-131 and see it fail. Then change the signature and write the rows with `*auth.Failure`.
 - Name each test function `Test_TC_MIA_<NNN>_<Name>`, as `cmd/opentams/cmd_test.go` does for GC (`Test_TC_GC_123_HelpText`). Put the label in a comment above the function, for example `// TC-MIA-084: a kid miss does not block requests with a known kid`. The labels are local to this design (`docs/README.md`, "Identifier conventions").
 - A table test can cover several rows. Each row is a subtest with `t.Run`.
 - Levels:
@@ -19,7 +19,7 @@ status: Proposed
   - **Command**: a shell command in the pull request checklist.
   - **Review**: a reviewer examines a document against a list.
 - In an HTTP handler of a fake server, and in a goroutine that a test starts, do not call `t.Fatal`, `t.FailNow`, or `require`. Use `t.Errorf` or send the error on a channel.
-- Clocks. `WithClockForTest` (F2) controls only the cache state: `expiresAt`, `staleUntil`, and `cooldownUntil`. The wait (`maxWait`) and the fetch timeout use real timers, and `WithTimingsForTest` (F3) makes them short. Expiry of a token uses the real clock (logic model section 4.5). Thus make tokens with `exp` relative to `time.Now()`.
+- Clocks. `WithClockForTest` (F2) controls only the cache state: `refreshAt`, `expiresAt`, `staleUntil`, and `cooldownUntil`. The wait (`maxWait`) and the fetch timeout use real timers, and `WithTimingsForTest` (F3) makes them short. Expiry of a token uses the real clock (logic model section 4.5). Thus make tokens with `exp` relative to `time.Now()`.
 - The completeness rule: each rule `BR-MIA-*`, each requirement `NFR-MIA-*`, and each acceptance criterion `AC-MIA-*` has one or more tests. Section 12 gives the map. A change to a rule without a change to its tests is not complete.
 
 ### 0.1 Fixtures
@@ -36,6 +36,31 @@ status: Proposed
 | F8 | Metrics | `prometheus.NewRegistry()`, and `prometheus/testutil` (`ToFloat64`, `CollectAndCount`). For names with the prefix, `metrics.New(metrics.WithNamespace("opentams"))` and `NamespacedRegisterer()`. |
 | F9 | Helm render | `render(t, setArgs...)` and `lint(t, setArgs...)` of `chart_test.go`. |
 | F10 | Two internal issuers | `cluster-a` (IdP A, subjects `["svc-a"]`) and `cluster-b` (IdP B, subjects `["svc-b"]`), audience `opentams`. External: IdP E, audience `opentams-ext`. |
+
+### 0.2 Existing tests
+
+The change breaks or replaces these tests of the current code. Change them in the same step as the code of their package (logic model, section 1). A test marked "Delete" has no value after the change, and the named TC-MIA tests cover its behaviour.
+
+| File | Tests | Action | Covered by |
+|---|---|---|---|
+| `pkg/jwtauth/jwtauth_test.go` | TC-JWT-01 `TestValidate_SingleIssuerMatch` (`:49`), TC-JWT-11 `TestValidate_ValidatedClaimsSubject` (`:288`) | Delete | TC-MIA-051 |
+| `pkg/jwtauth/jwtauth_test.go` | TC-JWT-02 `TestValidate_FallbackToSecondIssuer` (`:70`), TC-JWT-03 `TestValidate_StopsOnFirstMatch` (`:96`) | Delete. The sequential try of all issuers is removed (BR-MIA-30). | TC-MIA-044, TC-MIA-049, TC-MIA-050 |
+| `pkg/jwtauth/jwtauth_test.go` | TC-JWT-04 `TestValidate_ExpiredToken` (`:121`) | Delete | TC-MIA-052, TC-MIA-053 |
+| `pkg/jwtauth/jwtauth_test.go` | TC-JWT-05 `TestValidate_InvalidTokenFutureExp` (`:147`) | Delete. The result changes from `ErrNoMatch` to `ErrInvalid` (BR-MIA-37). | TC-MIA-054 |
+| `pkg/jwtauth/jwtauth_test.go` | TC-JWT-06 `TestValidate_ZeroIssuers` (`:173`) | Delete | TC-MIA-042 |
+| `pkg/jwtauth/jwtauth_test.go` | TC-JWT-07 `TestValidationError_Error` (`:190`) | Delete | TC-MIA-056 |
+| `pkg/jwtauth/jwtauth_test.go` | TC-JWT-08 `TestIsExpiredToken` (`:200`) | Delete with `isExpiredToken`. `parseUnverified` (logic model, section 4.4) replaces it. | TC-MIA-048, TC-MIA-052 |
+| `pkg/jwtauth/jwtauth_test.go` | TC-JWT-09 `TestNew_Success` (`:254`), TC-JWT-10 `TestNew_ValidatorError` (`:270`) | Delete. `namedValidator` and `newValidatorFn` are removed (logic model, section 4.1). | TC-MIA-040, TC-MIA-043 |
+| `pkg/jwtauth/jwtauth_test.go` | TC-JWT-12 `TestValidate_UnknownResultType` (`:308`) | Delete. With the real v3 validator, the result type is always `*validator.ValidatedClaims` (logic model, section 4.5, step 5). | — |
+| `internal/auth/auth_test.go` | TC-AUTH-01 to TC-AUTH-06 (`:29`, `:51`, `:73`, `:86`, `:99`, `:121`, `:143`, `:165`). They call `NewJWTProvider(mv, …)` with a stub validator and read `IssuerType`. | Delete | TC-MIA-110, TC-MIA-111, TC-MIA-112, TC-MIA-114 (row 4 covers TC-AUTH-02c), TC-MIA-117, TC-MIA-118, TC-MIA-120 |
+| `internal/httpx/middleware/middleware_test.go` | TC-MW-AUTH-01 to TC-MW-AUTH-06 (`:42` to `:141`) | Keep. Change each `middleware.Auth(p)` (`:36`, `:70`, `:124`) to `middleware.Auth(p, nil)`. The expected status codes stay true: the stub returns `*apperror.AppError`, not `*auth.Failure`, so BR-MIA-61 gives 401. | TC-MIA-130 to TC-MIA-133 add the new behaviour |
+| `internal/server/server_test.go` | `allowAllAuth` (`:94`) | Change `IssuerType: "test"` to `IssuerName: "test"`. | — |
+| `internal/config/config_test.go` | `setRequiredEnv` (`:13-27`) | Remove the three `AUTH_INTERNAL_*` lines (`:24-26`). | — |
+| `internal/config/config_test.go` | Each call `config.Load()` (37 calls) | Change to `config.Load(config.ProcessServe)`, or to the process of the test. | TC-MIA-021, TC-MIA-022 |
+| `internal/config/config_test.go` | TC-CFG-16 `TestLoad_InternalAuthOptionalInProduction` (`:517`), TC-CFG-17 `TestLoad_InternalAuthBothOrNeither` (`:537`), TC-CFG-17b `TestLoad_InternalAuthRequiresAllowlist` (`:567`), TC-CFG-17c `TestLoad_InternalAllowedSubjectsParsing` (`:582`) | Delete. The variables are removed (BR-MIA-07). | TC-MIA-001, TC-MIA-002, TC-MIA-014, TC-MIA-019 |
+| `cmd/opentams/gc_integration_test.go` (build tag `integration`) | `config.Load()` at `:90` and `:358` | Change to `config.Load(config.ProcessGC)`. `make test` does not compile this file. Run `make integration`. | TC-MIA-033 |
+| `cmd/opentams/cmd_test.go` | `TestServeCmd_MissingConfig` (`:114`) | See TC-MIA-035. | TC-MIA-035 |
+| `internal/httpx/health/health_test.go` | TC-HLTH-03, TC-HLTH-08, TC-HLTH-12, TC-HLTH-13, `fakeJWKSProbe`, `baseOpts` | See logic model, section 8. | TC-MIA-160, TC-MIA-161 |
 
 ## 1. Configuration (`internal/config`, unit)
 
@@ -109,7 +134,7 @@ status: Proposed
 |---|---|
 | `https://oidc.example.com`, `http://idp:8080/realms/x`, `https://oidc.example.com/` | Accepted |
 | `""` | `issuerURL: is required` |
-| `oidc.example.com`, `ftp://x`, `https://`, `/path`, `://x` | `issuerURL: must be an absolute http or https URL, got "<value>"` |
+| `oidc.example.com`, `ftp://x`, `https://`, `/path`, `://x`, `https://x/y?a=1`, `https://x/y?`, `https://x/y#`, `https://x/y#f` | `issuerURL: must be an absolute http or https URL with no query or fragment, got "<value>"` |
 
 - Rules: BR-MIA-04 (rule 4).
 
@@ -223,9 +248,9 @@ status: Proposed
 - Rules: BR-MIA-08.
 
 **TC-MIA-031: An internal issuer named `external` stops the start.** Unit, `cmd/opentams`.
-- Given: production `Config` with external `https://e.example.com` and one internal entry named `external`.
+- Given: production `Config` with the external issuer on an F1 IdP and one internal entry named `external` (a second F1 IdP).
 - When: `buildAuth(...)`.
-- Then: the error text is `build JWT validator: jwtauth: duplicate issuer name "external"`. No HTTP request is sent (the constructor does not fetch).
+- Then: the error text is `build JWT validator: jwtauth: duplicate issuer name "external"`. Both IdPs have 0 discovery hits and 0 JWKS hits (the constructor does not fetch).
 - Rules: BR-MIA-24, BR-MIA-31.
 
 **TC-MIA-032: The load log line.** Unit, `cmd/opentams`.
@@ -246,7 +271,7 @@ status: Proposed
 - Then: the error names `DB_HOST` and no other variable of the list.
 - Rules: BR-MIA-10, BR-MIA-11.
 
-**TC-MIA-035: `serve` with an old variable only.** Unit, `cmd/opentams`. Replaces the list at `cmd_test.go:114`.
+**TC-MIA-035: `serve` without its required variables.** Unit, `cmd/opentams`. Replaces the list at `cmd_test.go:114`. TC-MIA-019 covers a configuration with only the old variables.
 - Given: the list of `TestServeCmd_MissingConfig` with `AUTH_ISSUERS_FILE` in place of `AUTH_INTERNAL_*`.
 - Then: `serve` returns an error (as today).
 - Rules: BR-MIA-07, BR-MIA-10.
@@ -348,14 +373,20 @@ status: Proposed
 - Rules: BR-MIA-36, BR-MIA-37.
 
 **TC-MIA-057: An issuer does not accept the audience or the algorithm of another issuer.** Unit, `pkg/jwtauth`.
-- Given: two F1 IdPs. Issuer `a` (IdP A, audience `aud-a`, algorithm `RS256`). Issuer `b` (IdP B, audience `aud-b`, algorithm `ES256`). IdP A also publishes an ES256 key `ka-es` (`idpA.AddKey("ES256")`).
+- Given: two F1 IdPs. Issuer `a` (IdP A, audience `aud-a`, algorithm `RS256`). Issuer `b` (IdP B, audience `aud-b`, algorithm `ES256`). IdP A also publishes an ES256 key: `kES := idpA.AddKey("ES256")`. The ID is `k2`. Use the returned value.
 - When:
   - Row 1: IdP A signs with `k1` (RS256): `iss` = A, `aud = aud-b`.
-  - Row 2: IdP A signs with `ka-es` (ES256): `iss` = A, `aud = aud-a`.
+  - Row 2: IdP A signs with `kES` (ES256): `iss` = A, `aud = aud-a`.
   - Row 3 (control): IdP A signs with `k1`: `iss` = A, `aud = aud-a`.
 - Then: rows 1 and 2 give `ErrInvalid` with `Issuer = "a"`. Row 3 gives `MatchedIssuer = "a"`. IdP B has 0 hits in all rows.
 - Reason: this test fails if a later change puts all issuers in one v3 validator with flat audience and algorithm lists.
 - Rules: BR-MIA-35, BR-MIA-38, BR-MIA-39.
+
+**TC-MIA-058: The candidates of one token share one wait.** Unit, `pkg/jwtauth`.
+- Given: one F1 IdP, cold, gate held. Two `IssuerConfig` values with this IdP URL: `a` (audience `aud-a`) and `b` (audience `aud-b`). F3 with `maxWait = 500ms`.
+- When: `Validate` of a token of the IdP.
+- Then: `ErrKeysUnavailable` with `Issuer = "a"` and `RetryAfter = 5s`, in 500 ms to 900 ms (not 1 s or more: the second candidate does not wait again).
+- Rules: BR-MIA-31, BR-MIA-34, BR-MIA-51.
 
 ## 4. Key cache (`pkg/jwtauth`, unit)
 
@@ -367,24 +398,27 @@ All tests of this section use F1, F2, and F3 unless the test gives other values.
 - Rules: BR-MIA-43, BR-MIA-50 (case 2), BR-MIA-51.
 
 **TC-MIA-071: A fresh cache does not fetch.** Unit.
-- When: 100 `Validate` calls. Advance the clock by TTL − 1s. 100 more calls.
+- When: 100 `Validate` calls. Advance the clock by 0.8 × TTL − 1s. 100 more calls.
 - Then: all succeed. F1: 1 JWKS hit.
 - Rules: BR-MIA-42.
 
-**TC-MIA-072: Stale keys answer at once and refresh in the background.** Unit.
-- Given: a warm cache. Advance the clock by TTL + 1s. Hold the F1 gate.
+**TC-MIA-072: Due keys answer at once and refresh in the background.** Unit.
+- Given: a warm cache. Advance the clock by 0.8 × TTL + 1s (less than TTL). Hold the F1 gate.
 - When: `Validate` of F4.
 - Then: success within 100 ms, while the gate is held. F1 has 1 new JWKS request waiting. Release the gate. Within 2 s (`require.Eventually`), F1 has 2 JWKS hits in total.
 - Rules: BR-MIA-42, BR-MIA-50 (case 3), BR-MIA-51.
 
-**TC-MIA-073: Keys stop at 4 × TTL.** Unit.
-- Given: a warm cache. Then `idp.FailJWKS(500)`. Advance by 4 × TTL.
-- When: two `Validate` calls.
-- Then: both give `ErrKeysUnavailable`. F7 has exactly one ERROR line `jwks keys expired` with `issuer`, `issuer_url`, `last_success` (the time of the warm fetch), and `last_error`. After `FailJWKS(0)` and a clock advance of 31 s, `Validate` succeeds. After 4 × TTL again with failures, a second `jwks keys expired` line appears.
-- Rules: BR-MIA-42, BR-MIA-48, BR-MIA-72.
+**TC-MIA-073: Keys stop at 4 × TTL, and the ERROR line comes only after the wait.** Unit. Each row starts with a warm cache at T0 and no request after it.
+- Row 1 (IdP fails): `idp.FailJWKS(500)`. Advance by 4 × TTL. Two `Validate` calls.
+  - Then: both give `ErrKeysUnavailable` with `RetryAfter = 30s`. The first call made 1 new JWKS request (it failed). The second made none (cooldown). F7 has exactly one ERROR line `jwks keys expired` with `issuer`, `issuer_url`, `last_success` (the time of the warm fetch), and a `last_error` that is not empty. After `FailJWKS(0)` and a clock advance of 31 s, `Validate` succeeds. After 4 × TTL again with failures, a second `jwks keys expired` line appears.
+- Row 2 (idle issuer, IdP healthy): advance by 8 × TTL. One `Validate`.
+  - Then: success, after 1 new JWKS hit. F7 has no ERROR line `jwks keys expired`.
+- Row 3 (IdP slow): hold the gate. Advance by 4 × TTL. One `Validate`.
+  - Then: `ErrKeysUnavailable` with `RetryAfter = 5s`, after the wait of F3. F7 has one ERROR line `jwks keys expired` with `last_error = ""`.
+- Rules: BR-MIA-42, BR-MIA-48, BR-MIA-50 (case 2), BR-MIA-72.
 
 **TC-MIA-074: Each fetch does discovery.** Unit.
-- When: a warm fetch, then advance 31 s and a kid miss (a token with `kid = k2` after `idp.AddKey`).
+- When: a warm fetch, then advance 31 s and a kid miss (a token with `kid = k2` after `idp.AddKey("")`).
 - Then: F1 has 2 discovery hits and 2 JWKS hits.
 - Rules: BR-MIA-43.
 
@@ -439,7 +473,7 @@ All tests of this section use F1, F2, and F3 unless the test gives other values.
 - Rules: BR-MIA-46, BR-MIA-47. NFR-MIA-R3.
 
 **TC-MIA-084: A kid miss does not block requests with a known kid.** Unit.
-- Given: warm cache with `k1`. Advance 31 s. `idp.AddKey` gives `k2`. F3 with `maxWait = 5s`. Hold the gate.
+- Given: warm cache with `k1`. Advance 31 s. `idp.AddKey("")` gives `k2`. F3 with `maxWait = 5s`. Hold the gate.
 - When: 50 goroutines with `k2` tokens and 50 goroutines with `k1` tokens.
 - Then: all `k1` calls succeed within 1 s, while the gate is held. Release the gate. All `k2` calls succeed. F1: exactly 1 new JWKS hit. No call returns an error.
 - Rules: BR-MIA-41, BR-MIA-46, BR-MIA-50 (case 4), BR-MIA-51. NFR-MIA-R3.
@@ -447,8 +481,8 @@ All tests of this section use F1, F2, and F3 unless the test gives other values.
 **TC-MIA-085: A failed fetch keeps the old keys and does not extend them.** Unit.
 - Given: warm cache at T0. `FailJWKS(500)`.
 - When: `Validate` at T0 + TTL + 1s, at T0 + 3 × TTL, and at T0 + 4 × TTL.
-- Then: the first two succeed (stale keys). The third gives `ErrKeysUnavailable`.
-- Rules: BR-MIA-42, BR-MIA-48. NFR-MIA-R2.
+- Then: the first call succeeds with the old keys after one failed fetch (case 5 of BR-MIA-50: `lastErr` is nil, so the request waits for the refresh, and the refresh fails). The second call succeeds at once with the old keys, and starts one fetch without a wait (`lastErr` is not nil). The third gives `ErrKeysUnavailable`.
+- Rules: BR-MIA-42, BR-MIA-48, BR-MIA-53. NFR-MIA-R2.
 
 **TC-MIA-086: An empty key set is a failure.** Unit.
 - Given: warm cache. `idp.SetJWKSBody({"keys":[]})`. Advance TTL + 1s, then a request, then let the fetch end.
@@ -490,14 +524,14 @@ All tests of this section use F1, F2, and F3 unless the test gives other values.
 - Rules: BR-MIA-49.
 
 **TC-MIA-092: A removed key fails only after the swap.** Unit.
-- Given: warm cache with `k1`. `idp.RemoveKey("k1")`, `idp.AddKey` gives `k2`. Advance 31 s.
+- Given: warm cache with `k1`. `idp.RemoveKey("k1")`, `idp.AddKey("")` gives `k2`. Advance 31 s.
 - When: a `k1` token, then a `k2` token (kid miss, fetch), then a `k1` token.
 - Then: the first `k1` call succeeds (the swap did not occur). The `k2` call succeeds. The last `k1` call gives `ErrUnknownKID`.
 - Rules: BR-MIA-41, BR-MIA-50 (case 4).
 
 **TC-MIA-093: Swaps during validations have no data race.** Unit, `-race`.
 - Given: warm cache with `k1`. F3 with `cooldown = 0`.
-- When: 8 goroutines call `Validate` with `k1` tokens for 500 ms. At the same time, one goroutine each 10 ms: `idp.AddKey` (a new extra key), advance the clock by TTL + 1s.
+- When: 8 goroutines call `Validate` with `k1` tokens for 500 ms. At the same time, one goroutine does this in a loop: `idp.AddKey("ES256")` (an extra key, fast to make under `-race`), advance the clock by TTL + 1s, then wait until F1 has one more JWKS hit (at most 1 s). Do not advance the clock again before this hit: four advances with no completed fetch make the keys expire.
 - Then: no call returns an error. F1 has more than 5 JWKS hits. The race detector reports nothing.
 - Rules: BR-MIA-41. NFR-MIA-R5.
 
@@ -535,18 +569,32 @@ All tests of this section use F1, F2, and F3 unless the test gives other values.
 - Then: the B call succeeds in less than 100 ms, while A still waits.
 - Rules: BR-MIA-30, BR-MIA-40. NFR-MIA-R1, NFR-MIA-P5.
 
+**TC-MIA-099: Stale keys wait for a refresh.** Unit. Each row starts with a warm cache with `k1` at T0, no request after it, and then the clock at T0 + TTL + 1s.
+
+| Row | Given | Token | Then |
+|---|---|---|---|
+| 1 | `idp.RemoveKey("k1")`, `k2 := idp.AddKey("")` | `k1` | `ErrUnknownKID`, after 1 new JWKS hit. A removed key stops at once on an idle issuer, while the IdP is healthy. |
+| 2 | Same as row 1 | `k2` | Success, after 1 new JWKS hit. |
+| 3 | Hold the gate | `k1` | Success with the old keys in 200 ms to 1 s (the `maxWait` of F3). F1 has 1 JWKS request waiting. |
+| 4 | `idp.FailJWKS(500)` | `k1` | Success with the old keys, after 1 new JWKS request (failed). F7 has a WARN `jwks fetch failed` and no ERROR. |
+| 5 | `idp.FailJWKS(500)`. One `Validate` (it fails the fetch and starts the cooldown). Then a second `Validate` at the same clock time. | `k1` | The second call succeeds with the old keys in less than 50 ms, with no new JWKS request. |
+| 6 | `idp.FailJWKS(500)`. One `Validate` (the fetch fails, and `lastErr` is set). Then `idp.FailJWKS(0)`, `idp.RemoveKey("k1")`, `k2 := idp.AddKey("")`. Advance the clock by 31 s (past the cooldown). Hold the gate. | `k1` | Success with the old keys in less than 50 ms (no wait after a failed fetch). F1 has 1 JWKS request waiting (the request started a fetch and did not wait for it). |
+| 7 | Continue row 6: release the gate. `require.Eventually` (2 s): the fetch completed (F1 JWKS hits increased by 1). | `k1` | `ErrUnknownKID`. The trust in a removed key ends with the next successful fetch. |
+
+- Rules: BR-MIA-42, BR-MIA-50 (case 5), BR-MIA-51, BR-MIA-53. NFR-MIA-R2.
+
 ## 5. Validator logs and metrics (`pkg/jwtauth`, unit)
 
 **TC-MIA-100: Fetch metrics.** Unit.
 - Given: F8 with `WithMetrics(reg, "auth")`, issuers `a` and `b`.
-- Then, before any fetch: `auth_jwks_last_success_timestamp_seconds{issuer="a"} = 0` and the same for `b`.
+- Then, before any fetch: `auth_jwks_last_success_timestamp_seconds{issuer="a"} = 0` and the same for `b`. `auth_jwks_fetch_total{issuer="a",result="success"}`, `result="error"`, and `result="panic"` exist with the value 0, and the same for `b` (`testutil.CollectAndCount` gives 6 series).
 - After one success for `a`: `auth_jwks_fetch_total{issuer="a",result="success"} = 1`, the histogram `auth_jwks_fetch_duration_seconds{issuer="a"}` has count 1, the gauge equals the Unix time of the test clock.
 - After one failure for `b`: `result="error"} = 1`, histogram count 1, gauge still 0.
 - The histogram buckets are those of interface specification section 6.
 - Rules: BR-MIA-77, BR-MIA-78.
 
 **TC-MIA-101: The level of `jwks keys updated`.** Unit.
-- Steps: the first fetch (`k1`). Advance 31 s and do a kid-miss fetch with the same set. `idp.AddKey` (`k2`), advance 31 s, and do a kid-miss fetch.
+- Steps: the first fetch (`k1`). Advance 31 s and do a kid-miss fetch with the same set. `idp.AddKey("")` (`k2`), advance 31 s, and do a kid-miss fetch.
 - Then: F7 has these lines in sequence: INFO with `kids = ["k1"]`, DEBUG with `kids = ["k1"]`, and INFO with `kids = ["k1","k2"]`.
 - Rules: BR-MIA-72.
 
@@ -586,7 +634,7 @@ These tests use F10 and `auth.Config{HTTPClient: <a client that trusts the three
 - Then: `not_allowed`, `Issuer = cluster-b`.
 - Rules: BR-MIA-22. AC-MIA-02.
 
-**TC-MIA-114: The subject comparison is exact.** Unit. Row 1: `SVC-A`. Row 2: `svc-a ` (trailing space). Row 3: allowlist `["system:serviceaccount:*"]` and `sub = system:serviceaccount:x`.
+**TC-MIA-114: The subject comparison is exact.** Unit. Row 1: `SVC-A`. Row 2: `svc-a ` (trailing space). Row 3: allowlist `["system:serviceaccount:*"]` and `sub = system:serviceaccount:x`. Row 4: a token with `sub = ""` (and a row with no `sub` claim).
 - Then: each gives `not_allowed`.
 - Rules: BR-MIA-22.
 
@@ -622,8 +670,8 @@ These tests use F10 and `auth.Config{HTTPClient: <a client that trusts the three
 - Rules: BR-MIA-26.
 
 **TC-MIA-120: The dev provider.** Unit.
-- Then: `DevProvider.Authenticate` gives `Principal{Subject: "dev", IssuerName: "dev"}`. The type `Principal` has no field `IssuerType` (reflection).
-- Rules: BR-MIA-20.
+- Then: `DevProvider.Authenticate` gives `Principal{Subject: "dev", IssuerName: "dev"}`. The type `Principal` has no field `IssuerType` (reflection). `dev` is the `issuer` label value of a successful request in development mode (BR-MIA-78).
+- Rules: BR-MIA-20, BR-MIA-78.
 
 **TC-MIA-121: The request counter.** Unit.
 - Given: F8 namespaced registry. `m, _ := auth.NewMetrics(reg.NamespacedRegisterer())`.
@@ -746,7 +794,9 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 - Rules: BR-MIA-84.
 
 **TC-MIA-179: Notes, example, and CI values.** Helm.
-- Then: `renderNotes` with two issuers contains `cluster-a: https://a.example.com` and `cluster-b: https://b.example.com`. `helm lint` passes with `--values ci/full-values.yaml` and with `--values examples/internal-client.yaml`. `ci/full-values.yaml` has two internal issuers.
+- Then: `renderNotes` with two issuers contains `cluster-a: https://a.example.com` and `cluster-b: https://b.example.com`.
+- `helm lint` passes with `--values ci/full-values.yaml`, and `ci/full-values.yaml` has two internal issuers. The `lint` helper of F9 adds only `--set` arguments today (`chart_test.go:73-85`). Add a helper `lintValues(t, valuesFile, setArgs...)` that adds `--values <valuesFile>` after the default values.
+- `examples/internal-client.yaml` is a Kubernetes manifest, not a values file (its first line says "NOT rendered by Helm"), so `helm lint` cannot examine it. The test reads the file as text: its comment block contains `auth.internal.issuers` and does not contain `auth.internal.enabled`.
 - Rules: BR-MIA-85.
 
 ## 10. Performance (`internal/auth`, `pkg/jwtauth`)
@@ -802,7 +852,9 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 - Rules: logic model section 11.
 
 **TC-MIA-203: No document names the old variables.** Command.
-- `grep -rn 'AUTH_INTERNAL_\|auth\.internal\.enabled' --include='*.md' --include='*.yaml' --include='*.json' --include='*.tpl' --include='*.txt' --include='*.go' . | grep -v -e '^./docs/adr/0043-' -e '^./docs/design/multi-issuer-auth/' -e '^./docs/runbooks/auth.md'` gives no output.
+- Command (run from the repository root): `git grep -n -e 'AUTH_INTERNAL_' -e 'auth\.internal\.enabled' -- ':!*_test.go' ':!docs/adr/' ':!docs/design/multi-issuer-auth/' ':!docs/runbooks/auth.md' ':!docs/configuration.md' ':!deployments/helm/opentams/README.md'` gives no output. `git grep` prints paths without `./` on each platform.
+- The exclusions: tests name the old variables on purpose (TC-MIA-019, TC-MIA-177). ADRs do not change after acceptance. This design and the runbook describe the change.
+- Review: `git grep -n -e 'AUTH_INTERNAL_' -e 'auth\.internal\.enabled' -- docs/configuration.md deployments/helm/opentams/README.md` gives hits only inside the section "Upgrading from one internal issuer" of each file (interface specification, section 9).
 - Rules: BR-MIA-07. Logic model section 12.
 
 **TC-MIA-204: The operator documents have the required items.** Review.
@@ -814,7 +866,7 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 - NFR: NFR-MIA-S4, NFR-MIA-S5.
 
 **TC-MIA-206: The release notes.** Review.
-- The pull request description and the `BREAKING CHANGE:` footer contain the nine items of interface specification section 9.
+- The pull request description and the `BREAKING CHANGE:` footer contain the ten items of interface specification section 9.
 - NFR: NFR-MIA-U5.
 
 ## 12. Traceability
@@ -843,18 +895,18 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 | BR-MIA-25 | 110, 117, 118 |
 | BR-MIA-26 | 112, 117, 119 |
 | BR-MIA-30 | 044, 045, 046, 098, 192, 193 |
-| BR-MIA-31 | 031, 040, 049 |
+| BR-MIA-31 | 031, 040, 049, 058 |
 | BR-MIA-32 | 045, 047, 048, 054, 192 |
 | BR-MIA-33 | 052, 053 |
-| BR-MIA-34 | 049, 050 |
+| BR-MIA-34 | 049, 050, 058 |
 | BR-MIA-35 | 040, 041, 057 |
 | BR-MIA-36 | 056 |
-| BR-MIA-37 | 042, 043, 051, 056 |
+| BR-MIA-37 | 042, 043, 051, 054, 056 |
 | BR-MIA-38 | 055, 057 |
 | BR-MIA-39 | 057 |
 | BR-MIA-40 | 049, 098 |
 | BR-MIA-41 | 084, 092, 093 |
-| BR-MIA-42 | 071, 072, 073, 085 |
+| BR-MIA-42 | 071, 072, 073, 085, 099 |
 | BR-MIA-43 | 070, 074, 075, 076 |
 | BR-MIA-44 | 077, 078 |
 | BR-MIA-45 | 079, 080, 081, 082 |
@@ -862,10 +914,10 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 | BR-MIA-47 | 077, 083 |
 | BR-MIA-48 | 073, 085, 086, 087 |
 | BR-MIA-49 | 078, 088, 089, 091 |
-| BR-MIA-50 | 070, 072, 084, 088, 092 |
-| BR-MIA-51 | 070, 072, 077, 084 |
+| BR-MIA-50 | 070, 072, 073, 084, 088, 092, 099 |
+| BR-MIA-51 | 058, 070, 072, 077, 084, 099 |
 | BR-MIA-52 | 097 |
-| BR-MIA-53 | 077, 078, 088, 089, 090 |
+| BR-MIA-53 | 077, 078, 085, 088, 089, 090, 099 |
 | BR-MIA-54 | 087, 094 |
 | BR-MIA-55 | 095 |
 | BR-MIA-56 | 096, 122 |
@@ -879,7 +931,7 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 | BR-MIA-72 | 073, 075, 101, 102 |
 | BR-MIA-76 | 018, 121, 130, 137, 138 |
 | BR-MIA-77 | 040, 100, 103 |
-| BR-MIA-78 | 100, 137 |
+| BR-MIA-78 | 100, 120, 137 |
 | BR-MIA-80 | 170 |
 | BR-MIA-81 | 170, 171, 172 |
 | BR-MIA-82 | 170, 173, 174, 175 |

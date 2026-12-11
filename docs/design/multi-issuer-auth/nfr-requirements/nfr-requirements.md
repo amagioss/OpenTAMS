@@ -56,7 +56,7 @@ Surfaces: environment variables and the issuers file, Helm values, HTTP error re
 | NFR-MIA-F5 | `config.Load` reads and examines only the variables of its process. | BR-MIA-10, -11, -13 | 021–025, 033, 034 |
 | NFR-MIA-F6 | The server routes each token to the issuers with the same `iss`. Each issuer examines only its own audience and algorithm. | BR-MIA-30, -31, -39 | 044–049, 057 |
 | NFR-MIA-F7 | The client gets 403 for a subject that is not permitted, 401 `token-expired` for an expired token, and 503 with `Retry-After` when no keys are usable. | BR-MIA-25, -53, -60–63 | 117, 130–134 |
-| NFR-MIA-F8 | `pkg/jwtauth` uses go-jwt-middleware v3 and has no v2 or go-jose v2 dependency. Its public API changes only by additions. | BR-MIA-37, -90, -91 | 042, 043, 056, 200, 201 |
+| NFR-MIA-F8 | `pkg/jwtauth` uses go-jwt-middleware v3 and has no v2 or go-jose v2 dependency. Its function signatures do not change. The release notes name its behaviour changes (BR-MIA-37). | BR-MIA-37, -90, -91 | 042, 043, 054, 056, 200, 201 |
 | NFR-MIA-F9 | The Helm chart takes a list of internal issuers and gives the file only to the `serve` pods. | BR-MIA-80–85 | 170–179 |
 
 *Decision: N internal issuers and one external issuer (scope a). Rationale: the need is for more service-account issuers. Rejected: (b) more external issuers (no stated need). Rejected: (c) one list for all issuers with a policy for each (breaks each deployment, and a mistake in the policy opens an issuer to all subjects).*
@@ -77,7 +77,7 @@ Surfaces: environment variables and the issuers file, Helm values, HTTP error re
 | NFR-MIA-U2 | The server logs the loaded issuers (name and URL) at startup. | BR-MIA-06 | 032 |
 | NFR-MIA-U3 | `helm lint` and `helm install` refuse a bad issuer entry, with the values schema. | BR-MIA-83 | 176 |
 | NFR-MIA-U4 | Each failure has a distinct problem type and a detail that the caller can act on. The 403 detail names the verified subject and the issuer URL. | BR-MIA-25, -61, -63 | 112, 117, 131, 134 |
-| NFR-MIA-U5 | The operator documents give the file format, the exact-match rule for `iss` with a command to decode it, a cross-cluster checklist, the IdP grant caveat, the meaning of the TTL, and the client behaviour on 503. The release notes give the nine items of interface specification section 9. | — | 204, 206 |
+| NFR-MIA-U5 | The operator documents give the file format, the exact-match rule for `iss` with a command to decode it, a cross-cluster checklist, the IdP grant caveat, the meaning of the TTL, and the client behaviour on 503. The release notes give the ten items of interface specification section 9. | — | 204, 206 |
 | NFR-MIA-U6 | `pkg/jwtauth` has package documentation and a runnable example. | BR-MIA-37 | 104 |
 
 *Decision: the reader is an unexported helper in `internal/config`. Rationale: one caller. Rejected: a package in `pkg/`.*
@@ -89,9 +89,9 @@ Surfaces: environment variables and the issuers file, Helm values, HTTP error re
 | ID | Requirement | Rules | Tests |
 |---|---|---|---|
 | NFR-MIA-R1 | A failure or a slow IdP of one issuer does not change the result or the latency for a token of another issuer. | BR-MIA-30, -40 | 044, 098, 193 |
-| NFR-MIA-R2 | During an IdP outage, the server keeps the last keys for up to 4 × TTL. | BR-MIA-42, -48 | 073, 085, 086 |
+| NFR-MIA-R2 | During an IdP outage, the server keeps the last keys for up to 4 × TTL. While all fetches succeed, a key that the IdP removed stops being accepted within one TTL, also on an issuer with no traffic. After a failed fetch, requests with stale keys do not wait: the old keys answer at once until the next successful fetch or the stale limit. | BR-MIA-42, -48, -50 | 073, 085, 086, 099 |
 | NFR-MIA-R3 | The fetch load is bounded: one fetch at a time for each issuer, and a cooldown of 30 s after each fetch, for all triggers. | BR-MIA-46, -49, -50 | 083, 084, 088, 089, 091 |
-| NFR-MIA-R4 | A request waits for keys for at most 2 s. A fetch stops after 15 s. A response body is at most 1 MiB. | BR-MIA-44, -45, -51 | 077, 078, 080, 081 |
+| NFR-MIA-R4 | A request waits for keys for at most 2 s. A fetch stops after 15 s. A response body is at most 1 MiB. | BR-MIA-44, -45, -51 | 058, 077, 078, 080, 081 |
 | NFR-MIA-R5 | No data race: requests read an immutable snapshot, and no code changes a published key set. | BR-MIA-41 | 041, 084, 092, 093 |
 | NFR-MIA-R6 | A panic in a fetch does not stop the process, and the cooldown starts. | BR-MIA-54 | 087, 094 |
 | NFR-MIA-R7 | The server fails closed: no usable keys gives 503, never an accepted token. An issuer with no allowlist accepts no subject. | BR-MIA-21, -53 | 089, 115 |
@@ -132,7 +132,7 @@ Surfaces: environment variables and the issuers file, Helm values, HTTP error re
 | NFR-MIA-S2 | `opentams_auth_jwks_fetch_total`, `…_fetch_duration_seconds`, and `…_last_success_timestamp_seconds` show the fetches of each issuer. | BR-MIA-77 | 100, 103 |
 | NFR-MIA-S3 | Logs: the request log has `auth_subject`, `auth_issuer`, or `auth_failure`. The cache logs each failed fetch, each panic, each key change, and the expiry of the keys. No log contains a token or an unverified claim. | BR-MIA-70, -72 | 073, 075, 101, 102, 135, 136 |
 | NFR-MIA-S4 | `docs/runbooks/auth.md` has six scenarios: A1 503 for one issuer, A2 many `unknown_kid`, A3 403 after a configuration change, A4 the server does not start, A5 discovery issuer mismatch, and A6 a client reports a 401. | — | 205 |
-| NFR-MIA-S5 | The alerts `AuthKeysUnavailable`, `AuthJWKSStale`, and `AuthJWKSFetchPanic` are documented with their expressions. | — | 205 |
+| NFR-MIA-S5 | The alerts `AuthKeysUnavailable`, `AuthJWKSFetchFailing`, and `AuthJWKSFetchPanic` are documented with their expressions. | — | 205 |
 | NFR-MIA-S6 | `/health/details` has no JWKS component. | BR-MIA-88 | 161 |
 
 *Decision: the `issuer` label is the configured name. Rationale: bounded, and known to the operator. Rejected: the issuer URL (long, and it can contain a path).*

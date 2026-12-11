@@ -61,7 +61,7 @@ Older designs that this design changes: [`../internal-auth/`](../internal-auth/)
 | Candidate | A configured issuer whose issuer URL is equal to the `iss` claim of a token (BR-MIA-30). |
 | Key cache | The cache of signing keys of one issuer (BR-MIA-40). |
 | Snapshot | One immutable value of a key cache: the key set and its times (BR-MIA-41). |
-| Fresh, stale, expired | The three states of a key set (BR-MIA-42). |
+| Fresh, due, stale, expired | The four states of a key set (BR-MIA-42). Due: a request starts a background refresh. Stale: a request waits for a refresh, and uses the old keys only if the refresh fails. |
 | Usable keys | A snapshot with a key set, before its stale limit. |
 | Stale limit | 4 × TTL after the last successful fetch. After it, the keys are not usable. |
 | Fetch | One OIDC discovery request and one JWKS request for one issuer (BR-MIA-43). |

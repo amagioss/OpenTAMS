@@ -8,9 +8,9 @@ In the commands, `<ns>` is the namespace and `<fullname>` is the full name of th
 
 The `issuer` label and the `auth_issuer` log field hold the configured name: `external`, or the `name` of an internal entry. `_unmatched` means that no issuer matched the request.
 
-## A1. Requests of one issuer get 503 (alerts AuthKeysUnavailable, AuthJWKSStale, AuthJWKSFetchPanic)
+## A1. Requests of one issuer get 503 (alerts AuthKeysUnavailable, AuthJWKSFetchFailing, AuthJWKSFetchPanic)
 
-**Symptoms.** Clients of one issuer get 503 `dependency-unavailable` with `Retry-After`. Clients of other issuers are not affected.
+**Symptoms.** Clients of one issuer get 503 `dependency-unavailable` with `Retry-After`. Clients of other issuers are not affected. `AuthJWKSFetchFailing` can fire before clients get errors: the requests then still succeed with the old keys, until the stale limit.
 
 **Dashboard view.**
 - `sum by (issuer) (rate(opentams_auth_requests_total{outcome="keys_unavailable"}[5m]))`.
@@ -26,7 +26,7 @@ The `issuer` label and the `auth_issuer` log field hold the configured name: `ex
 5. If the error contains `received HTTP` or `request returned status`, the IdP answered with an error. Contact the owner of the IdP.
 6. From a pod in the same namespace and network policy, get `<issuerURL>/.well-known/openid-configuration`, then the `jwks_uri` of that document.
 7. If the alert is `AuthJWKSFetchPanic`, find `jwks fetch panicked`. Record the `panic` and `stack` fields, and open a bug report. The server stays up, and it tries again after 30 s.
-8. While the IdP has a problem, the server uses the last keys for up to 4 × `AUTH_JWKS_TTL`. After that time, `jwks keys expired` appears, and each request of that issuer gets 503.
+8. While the IdP has a problem, the server uses the last keys for up to 4 × `AUTH_JWKS_TTL`. Until the first fetch fails, a request can wait up to 2 s for it. After the first failure, requests use the old keys at once, and each request after a cooldown of 30 s starts a new fetch. After the stale limit, `jwks keys expired` appears, and each request of that issuer gets 503.
 
 **Recovery verification.** `jwks keys updated` appears for the issuer. `opentams_auth_jwks_last_success_timestamp_seconds` increases on each pod. The rate of `outcome="keys_unavailable"` for the issuer goes to 0.
 

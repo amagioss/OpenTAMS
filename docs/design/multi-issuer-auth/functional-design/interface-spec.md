@@ -93,7 +93,7 @@ Error texts. In this table, `<p>` is the path, `<i>` is the zero-based index, an
 | Rules | `name` is not a DNS label | `AUTH_ISSUERS_FILE: internal[<i>] (<n>): name: must be a DNS label (1-63 characters from a-z, 0-9 and "-", starting and ending with a letter or digit)` |
 | Rules | `name` repeats | `AUTH_ISSUERS_FILE: internal[<i>] (<n>): name: duplicates internal[<j>]` |
 | Rules | `issuerURL` is empty | `AUTH_ISSUERS_FILE: internal[<i>] (<n>): issuerURL: is required` |
-| Rules | `issuerURL` is not absolute `http` or `https` | `AUTH_ISSUERS_FILE: internal[<i>] (<n>): issuerURL: must be an absolute http or https URL, got "<value>"` |
+| Rules | `issuerURL` is not absolute `http` or `https`, has a query or a fragment, or changes when parsed | `AUTH_ISSUERS_FILE: internal[<i>] (<n>): issuerURL: must be an absolute http or https URL with no query or fragment, got "<value>"` |
 | Rules | `issuerURL` repeats | `AUTH_ISSUERS_FILE: internal[<i>] (<n>): issuerURL: duplicates internal[<j>]` |
 | Rules | `audience` is empty | `AUTH_ISSUERS_FILE: internal[<i>] (<n>): audience: is required` |
 | Rules | `allowedSubjects` is empty or absent | `AUTH_ISSUERS_FILE: internal[<i>] (<n>): allowedSubjects: at least one subject is required` |
@@ -223,17 +223,19 @@ Label values:
 
 Histogram buckets (seconds): `0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15`.
 
-`pkg/jwtauth` registers the gauge series of each issuer with the value 0 when the validator is made. Thus an issuer that never had a successful fetch is visible.
+`pkg/jwtauth` registers the gauge series of each issuer, and the `jwks_fetch_total` series of each issuer for `success`, `error`, and `panic`, with the value 0 when the validator is made. Thus an issuer that never had a successful fetch is visible, and `increase()` counts the first failed fetch and the first panic (BR-MIA-77).
 
 ## 7. Alerts (documented only, because the chart has no PrometheusRule)
 
 | Alert | Expression | For | Runbook |
 |---|---|---|---|
 | `AuthKeysUnavailable` | `sum by (issuer) (increase(opentams_auth_requests_total{outcome="keys_unavailable"}[5m])) > 0` | — | A1 |
-| `AuthJWKSStale` | `time() - opentams_auth_jwks_last_success_timestamp_seconds > 1800` | 5m | A1 |
+| `AuthJWKSFetchFailing` | `sum by (issuer) (increase(opentams_auth_jwks_fetch_total{result="error"}[30m])) > 1 unless on (issuer) sum by (issuer) (increase(opentams_auth_jwks_fetch_total{result="success"}[30m])) > 0` | — | A1 |
 | `AuthJWKSFetchPanic` | `increase(opentams_auth_jwks_fetch_total{result="panic"}[15m]) > 0` | — | A1 |
 
-The value 1800 is 2 × the default TTL. If you change `AUTH_JWKS_TTL`, use 2 × TTL. `AuthJWKSStale` fires before the stale limit (4 × TTL) makes the keys unusable. It applies to each pod, because each pod has its own cache.
+`AuthJWKSFetchFailing` fires when an issuer has two or more failed fetches and no successful fetch in 30 min. One failed fetch does not fire it, because the next fetch usually succeeds. Fetches start only when requests arrive (BR-MIA-50), at most one each 30 s. Thus the alert also fires for an issuer with sparse traffic: two failed fetches 20 min apart are enough. The expression uses `unless`, not `== 0`, so that it works without a `success` series. With steady traffic, the alert fires at the later of: 30 min after the last success, and the second failed fetch. At the default TTL, this is before the stale limit (4 × TTL = 1 h) makes the keys unusable. With a TTL of less than about 8 min, the stale limit comes first, and `AuthKeysUnavailable` fires first. An issuer with no traffic makes no fetch, so its alert cannot fire, and no client is affected.
+
+Do not alert on the age of `opentams_auth_jwks_last_success_timestamp_seconds`: an issuer with no traffic has an old value and a healthy IdP. The gauge is for dashboards.
 
 There is no alert on `unknown_kid`. A caller can choose any `kid`, so an alert on it is noise. The dashboard shows it (runbook A2).
 
@@ -349,10 +351,11 @@ The items:
 3. **Breaking: `AUTH_JWKS_TTL` limits.** The value must be from 30 s to 1 h. A value outside this range stops the server at startup.
 4. **Changed: errors reach the client.** A token that is not on the allowlist gets 403 `forbidden`. An expired token gets 401 `token-expired`. Before, both got 401 `unauthorized` "authentication failed".
 5. **Changed: an IdP outage gives 503.** If the server has no usable keys for the issuer of a token, the response is 503 `dependency-unavailable` with `Retry-After`. This also applies to the external issuer. Before, the response was 401. Clients must obey `Retry-After` and add their own random delay.
-6. **Changed: key rotation.** A token with a new `kid` makes the server get the keys again, at most once each 30 s for each issuer.
+6. **Changed: key rotation.** A token with a new `kid` makes the server get the keys again, at most once each 30 s for each issuer. When the keys are older than `AUTH_JWKS_TTL`, a request waits up to 2 s for new keys. Thus a key that the IdP removed stops being accepted within one TTL while the IdP is available. After a failed fetch, requests do not wait: they use the old keys until the next successful fetch, for at most 4 × `AUTH_JWKS_TTL`.
 7. **Changed: `gc` and `migrate` need fewer variables.** They no longer require the authentication, TLS, idempotency, or (for `migrate`) object-store variables.
 8. **Changed: `/health/details`** no longer has a `jwtauth` component. It never had one in practice.
 9. **Dependency:** `github.com/auth0/go-jwt-middleware` moves from v2 to v3. The library that checks signatures moves from `go-jose` v2 (no longer supported) to `lestrrat-go/jwx` v3.
+10. **Changed: `pkg/jwtauth` behaviour, with the same function signatures.** `Validate` returns `ErrMalformed`, `ErrInvalid`, `ErrUnknownKID`, or `ErrKeysUnavailable` where it returned `ErrNoMatch`. `ErrNoMatch` now means only "no configured issuer has the `iss` of the token". `Validate` returns `ErrExpired` only for a token of a configured issuer. `New` returns an error for two issuers with the same name, for a TTL of 0 or less, and for an algorithm that is not permitted. Code that compares the result with `ErrNoMatch` must handle the new codes (BR-MIA-37).
 
 ## 10. Operator documentation (content for `docs/configuration.md` and the chart README)
 

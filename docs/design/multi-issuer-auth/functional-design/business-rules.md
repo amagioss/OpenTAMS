@@ -8,7 +8,7 @@ status: Proposed
 
 Each rule has an identifier `BR-MIA-NN`. The code must obey each rule. The terms (issuer entry, issuers file, snapshot, usable keys, kid miss, and more) have the meanings in [`../README.md`](../README.md#terms). The algorithms are in [`business-logic-model.md`](business-logic-model.md). The exact texts of errors, logs, and metrics are in [`interface-spec.md`](interface-spec.md). Each rule has one or more tests in [`test-plan.md`](test-plan.md).
 
-These rules replace the rules of the older designs where they disagree. The older designs are [`../../internal-auth/`](../../internal-auth/functional-design/business-rules.md) (BR-AUTH-02, BR-AUTH-03, BR-AUTH-04) and [`../../pkg-jwtauth/`](../../pkg-jwtauth/functional-design/business-rules.md) (BR-JWT-03, BR-JWT-04, BR-JWT-07). Section 13 of the logic model lists the text changes for those documents.
+These rules replace the rules of the older designs where they disagree. The older designs are [`../../internal-auth/`](../../internal-auth/functional-design/business-rules.md) (BR-AUTH-02, BR-AUTH-03, BR-AUTH-04) and [`../../pkg-jwtauth/`](../../pkg-jwtauth/functional-design/business-rules.md) (BR-JWT-03, BR-JWT-04, BR-JWT-07). Section 12 of the logic model lists the text changes for those documents.
 
 ## 1. The issuers file
 
@@ -46,7 +46,7 @@ After a successful decode, the loader examines the entries:
 1. The list has one or more entries.
 2. `name` is a DNS label (RFC 1123): 1 to 63 characters, only `a`–`z`, `0`–`9`, and `-`, and the first and the last character are a letter or a digit.
 3. No two entries have the same `name`.
-4. `issuerURL` is an absolute URL: `url.Parse` succeeds, the scheme is `http` or `https`, and the host is not empty.
+4. `issuerURL` is an absolute URL: `url.Parse` succeeds, the scheme is `http` or `https`, the host is not empty, the text contains no `?` and no `#`, and `u.String()` is equal to the text. *Rationale: an `iss` value has no query and no fragment (OpenID Connect Core 1.0, section 2). Routing compares `IssuerURL.String()` with `iss` (BR-MIA-30), so the parsed form must be equal to the text of the file. For example, `url.Parse("https://x/y#").String()` is `https://x/y`.*
 5. No two entries have the same `issuerURL`. The comparison is an exact string comparison.
 6. `audience` is not empty.
 7. `allowedSubjects` has one or more items, and no item is an empty string.
@@ -81,7 +81,7 @@ The line does not contain the allowed subjects or the audiences.
 ### BR-MIA-07: The old internal-issuer variables have no effect
 The server does not read `AUTH_INTERNAL_ISSUER_URL`, `AUTH_INTERNAL_AUDIENCE`, or `AUTH_INTERNAL_ALLOWED_SUBJECTS`. It does not warn when they are set.
 
-Consequence: after an upgrade that keeps only the old variables, each internal caller gets 401 with `auth_failure = unknown_issuer`. The ADR and the release notes must state this consequence (interface specification, section 9).
+Consequence: after an upgrade that keeps only the old variables, each internal caller gets 401 with `auth_failure = unknown_issuer`. If the old `AUTH_INTERNAL_ISSUER_URL` was equal to `AUTH_EXTERNAL_ISSUER_URL` (the current code permits this, `internal/config/config.go:189-207`), the tokens go to the external issuer, fail its audience check, and get `auth_failure = invalid`. The ADR and the release notes must state this consequence (interface specification, section 9).
 
 *Decision: replace the variables. Do not keep them as aliases, and do not detect them. Rationale: the maintainers control all current clients and deployments, and they migrate together. A check for old names is code that has value for one upgrade only. Rejected: aliases (two ways to configure one thing). Rejected: a startup error when an old variable is set.*
 
@@ -128,7 +128,7 @@ Each change in this table is a relaxation: a process stops requiring a variable 
 
 *Decision: a minimum of 30 s. Rationale: it is equal to the fetch cooldown (BR-MIA-49). A smaller value makes each request start a refresh, and the stale limit (4 × TTL) becomes almost zero.*
 
-*Decision: a maximum of 1 h. Rationale: the TTL is also the longest time that the server trusts a key after the IdP removes it. During an IdP outage, this time is 4 × TTL. A value of more than 1 h is usually a typing error (`15h` for `15m`). At 1 h, the fetch load is 24 fetches each day for each issuer and pod, which is small. Rejected: no maximum. Rejected: 24 h (`15h` passes, and a removed key stays trusted for up to 4 days during an outage).*
+*Decision: a maximum of 1 h. Rationale: the TTL is also the longest time that the server trusts a key after the IdP removes it. During an IdP outage, this time is 4 × TTL. A value of more than 1 h is usually a typing error (`15h` for `15m`). At 1 h, the fetch load is at most 30 fetches each day for each issuer and pod (one each 0.8 × TTL with steady traffic), which is small. Rejected: no maximum. Rejected: 24 h (`15h` passes, and a removed key stays trusted for up to 4 days during an outage).*
 
 This rule is a breaking change for a deployment with a value of more than 1 h. The release notes must name it.
 
@@ -224,8 +224,16 @@ If a token has two or more candidates, `Validate` examines them in registration 
 - `Issuer string`: the `Name` of the candidate whose error `Validate` returns. It is empty for `malformed` and `no_match`.
 - `RetryAfter time.Duration`: set only for `keys_unavailable` (BR-MIA-53).
 
-### BR-MIA-37: The public API changes only by additions
-These items keep their current form: `Validator`, `Validate`, `ValidatedToken`, `ErrCode`, `ValidationError.Code`, `ErrExpired`, `ErrNoMatch`, `MultiIssuerValidator`, and `New(cacheTTL time.Duration, issuers ...IssuerConfig)`. The change adds: `NewWithOptions`, the options of the interface specification section 8, `IssuerConfig.Algorithm`, `ErrMalformed`, `ErrInvalid`, `ErrUnknownKID`, `ErrKeysUnavailable`, `ValidationError.Issuer`, `ValidationError.RetryAfter`, and `Prefetch`.
+### BR-MIA-37: The public API keeps its signatures, and the behaviour of `New` and `Validate` changes
+These items keep their current form: `Validator`, `Validate`, `ValidatedToken`, `ErrCode`, `ValidationError.Code`, `ErrExpired`, `ErrNoMatch`, `MultiIssuerValidator`, and `New(cacheTTL time.Duration, issuers ...IssuerConfig)`. The change adds: `NewWithOptions`, the options of the interface specification section 8, `IssuerConfig.Algorithm`, `ErrMalformed`, `ErrInvalid`, `ErrUnknownKID`, `ErrKeysUnavailable`, `ValidationError.Issuer`, `ValidationError.RetryAfter`, and `Prefetch`. Thus code that calls the package still compiles.
+
+The behaviour changes for a current caller:
+
+1. `Validate` returns `ErrMalformed`, `ErrInvalid`, `ErrUnknownKID`, or `ErrKeysUnavailable` where it returned `ErrNoMatch` before (`jwtauth.go:109-112` today). `ErrNoMatch` now means only "no configured issuer has the `iss` of the token".
+2. `Validate` returns `ErrExpired` only for a token with a candidate (BR-MIA-33). Before, it returned `ErrExpired` for each token with a past `exp`.
+3. `New` returns an error for two issuers with the same `Name`, for an `Algorithm` that is not permitted (BR-MIA-35), and for a TTL of 0 or less. Before, it accepted them (`jwtauth.go:83-94` today).
+
+The only callers in this repository are `internal/auth` and `cmd/opentams`, and this change updates both. The release notes name these changes for other callers (interface specification, section 9, item 10).
 
 `New(ttl, issuers...)` gives the same result as `NewWithOptions(issuers, WithCacheTTL(ttl))`.
 
@@ -251,7 +259,7 @@ The validator keeps one key cache for each `IssuerConfig`, keyed by `Name`. Two 
 *Decision: one cache for each name. Rationale: the metrics and the logs are for each name. The double fetch occurs only when two entries share one IdP, and its cost is small. Rejected: one cache for each URL (a fetch then has two names).*
 
 ### BR-MIA-41: The cache holds one immutable snapshot
-The cache of an issuer holds one pointer to a snapshot. A snapshot has these values: the key set (a `jwk.Set` of `github.com/lestrrat-go/jwx/v3`, or nil), `fetchedAt`, `expiresAt`, `staleUntil`, `cooldownUntil`, and `lastErr`.
+The cache of an issuer holds one pointer to a snapshot. A snapshot has these values: the key set (a `jwk.Set` of `github.com/lestrrat-go/jwx/v3`, or nil), `fetchedAt`, `refreshAt`, `expiresAt`, `staleUntil`, `cooldownUntil`, and `lastErr`.
 
 - A snapshot does not change after the cache publishes it. A new value is a new snapshot.
 - The cache replaces the pointer in one atomic step (`atomic.Pointer`).
@@ -259,25 +267,30 @@ The cache of an issuer holds one pointer to a snapshot. A snapshot has these val
 
 *Rationale: a request reads one complete snapshot. A change in place lets a request see an empty or partial set, and then a valid token gets a false `unknown_kid`. Also, in jwx v3.0.13 the key getters take no lock (`jwk/rsa_gen.go:114-118`), so a change to a key during a verification is a data race.*
 
-### BR-MIA-42: A key set is fresh, stale, or expired
+### BR-MIA-42: A key set is fresh, due, stale, or expired
 Let TTL be the cache TTL (`AUTH_JWKS_TTL` in OpenTAMS). After a successful fetch at time T:
 
-| State | Time | Keys usable? | Effect |
+| State | Time | Keys usable? | Effect on a request |
 |---|---|---|---|
-| Fresh | T ≤ now < T + TTL | Yes | No fetch |
-| Stale | T + TTL ≤ now < T + 4 × TTL | Yes | A refresh starts in the background (BR-MIA-50) |
-| Expired | now ≥ T + 4 × TTL | No | As "no keys" |
+| Fresh | T ≤ now < T + 0.8 × TTL | Yes | Use the keys. No fetch. |
+| Due | T + 0.8 × TTL ≤ now < T + TTL | Yes | Use the keys at once. Start a refresh in the background, and do not wait for it (BR-MIA-50 case 3). |
+| Stale | T + TTL ≤ now < T + 4 × TTL | Yes, if the refresh does not give new keys | If no fetch failed since the last success (`lastErr` is nil): start a refresh or join the running one, and wait for it (BR-MIA-50 case 5, BR-MIA-51). After the wait, use the new keys. If the refresh failed, or did not complete in the wait, use the old keys. If a fetch failed since the last success: use the old keys at once, and start a fetch if the cooldown permits, with no wait. If the cooldown blocks a new refresh and no refresh runs, use the old keys at once, with no wait. |
+| Expired | now ≥ T + 4 × TTL | No | As "no usable keys" (BR-MIA-50 case 2): start a fetch or join the running one, and wait for it. The result is 503 only if no keys are usable after the wait (BR-MIA-53). |
 
-`expiresAt = T + TTL`. `staleUntil = T + 4 × TTL`. "Usable keys" means: the snapshot has a key set, and now < `staleUntil`.
+`refreshAt = T + 0.8 × TTL`. `expiresAt = T + TTL`. `staleUntil = T + 4 × TTL`. "Usable keys" means: the snapshot has a key set, and now < `staleUntil`.
 
 *Decision: a stale limit of 4 × TTL (1 h at the default TTL). Rationale: requests continue during a short IdP outage. A removed key stops being trusted after a known time. Rejected: 10 × TTL (2.5 h of trust in a removed key). Rejected: no limit.*
+
+*Decision: requests start each refresh. There is no timer. Refresh in the background at 0.8 × TTL, and wait for a refresh after TTL. Rationale: if a request uses stale keys without a wait, an issuer with no traffic keeps its old keys, and a key that the IdP removed is accepted for up to 4 × TTL while the IdP is healthy. With the wait after TTL, a removed key stops being trusted within one TTL while all fetches succeed, also on an issuer with no traffic. The refresh at 0.8 × TTL keeps the wait away from an issuer with steady traffic. The v3 `CachingProvider` uses the same model: a background refresh at 80 % of the TTL, and a blocking fetch after the TTL (`jwks/provider.go:269-279`, `:340`). Rejected: a timer for each issuer (a goroutine, a stop at shutdown, and a test clock with timers, for the same result). Cost: on an issuer with no traffic, the first request after TTL waits for one fetch.*
+
+*Decision: no wait for stale keys after a failed fetch. Rationale: an IdP that does not answer holds each fetch for up to 15 s (BR-MIA-44). With a wait, each request of the issuer during these 15 s waits 2 s, and this repeats after each cooldown until the stale limit. Without a wait, the stale keys answer at once. Fetches still start only when requests arrive, at most one for each cooldown of 30 s. An issuer with no traffic makes no fetch, and no client is affected. Consequence: after a failed fetch, a key that the IdP removed is trusted until the next successful fetch, at most until the stale limit (4 × TTL). With steady traffic, the next fetch starts 30 s after the failure. On an issuer with sparse traffic, the next request uses the old keys at once, also long after the failure. This is the trust time of an IdP outage (ADR-0044).*
 
 ### BR-MIA-43: A fetch uses OIDC discovery and then the JWKS
 Each fetch calls the non-caching provider of go-jwt-middleware v3 (`jwks.Provider`) with the issuer URL and the HTTP client of BR-MIA-45. Each fetch first gets `<issuerURL>/.well-known/openid-configuration`, and then the `jwks_uri` of that document. The cache does not keep the `jwks_uri` between fetches.
 
 The v3 provider rejects a discovery document whose `issuer` is not equal to the configured issuer URL (`internal/oidc/oidc.go:102`). It also rejects an `http` `jwks_uri` when the issuer URL uses `https` (`oidc.go:119-128`). These rejections are fetch errors.
 
-*Decision: discovery on each fetch. Rationale: fetches are rare (one each TTL, and kid misses at most each 30 s). A moved JWKS URL then needs no extra rule. Rejected: keep the `jwks_uri` (it needs own discovery code, about 30 lines, and a rule for when to discover again).*
+*Decision: discovery on each fetch. Rationale: fetches are rare (at most one each 0.8 × TTL, and kid misses at most each 30 s). A moved JWKS URL then needs no extra rule. Rejected: keep the `jwks_uri` (it needs own discovery code, about 30 lines, and a rule for when to discover again).*
 
 ### BR-MIA-44: A fetch has one timeout of 15 s and does not belong to a request
 A fetch runs on a context that has no parent cancellation (`context.WithoutCancel`) and a timeout of 15 s. The 15 s cover discovery and the JWKS together. A request that waits for a fetch can stop waiting (BR-MIA-51). The fetch continues and fills the cache.
@@ -287,7 +300,7 @@ A fetch runs on a context that has no parent cancellation (`context.WithoutCance
 ### BR-MIA-45: The HTTP client uses the standard transport and limits each body to 1 MiB
 The fetch client uses a clone of `http.DefaultTransport`. Thus `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY` apply. The transport of the client limits the body of each response to 1 MiB (1,048,576 bytes). When a reader asks for more than 1 MiB, the body returns the error of the interface specification, section 8.4. The body reads at most 1 MiB + 1 byte from the network to find this condition.
 
-The v3 provider reads all of the JWKS body (`jwks/provider.go:131`), so a JWKS body of more than 1 MiB makes the fetch fail with this error. The v3 provider reads at most 1 MiB of the discovery body by itself (`internal/oidc/oidc.go:73-75`), so the limit of this rule never shows on the discovery body. A discovery body of more than 1 MiB fails as a JSON decode error, or succeeds if the JSON object ends before 1 MiB.
+The v3 provider reads all of the JWKS body (`jwks/provider.go:132`), so a JWKS body of more than 1 MiB makes the fetch fail with this error. The v3 provider reads at most 1 MiB of the discovery body by itself (`internal/oidc/oidc.go:73-75`), so the limit of this rule never shows on the discovery body. A discovery body of more than 1 MiB fails as a JSON decode error, or succeeds if the JSON object ends before 1 MiB.
 
 If the caller gives a client with `WithHTTPClient`, the limit applies to that client too.
 
@@ -304,8 +317,8 @@ The publish step always runs after a fetch. It makes the new snapshot from the o
 
 | Fetch result | New snapshot |
 |---|---|
-| Success: a `jwk.Set` with one or more keys | The new set. `fetchedAt = now`, `expiresAt = now + TTL`, `staleUntil = now + 4 × TTL`, `cooldownUntil = now + 30 s`, `lastErr = nil`. |
-| Failure: an error, a recovered panic (BR-MIA-54), a nil set, a set with zero keys, or a value that is not a `jwk.Set` | The old set, `fetchedAt`, `expiresAt`, and `staleUntil`. `cooldownUntil = now + 30 s`. `lastErr` = the error. |
+| Success: a `jwk.Set` with one or more keys | The new set. `fetchedAt = now`, `refreshAt = now + 0.8 × TTL`, `expiresAt = now + TTL`, `staleUntil = now + 4 × TTL`, `cooldownUntil = now + 30 s`, `lastErr = nil`. |
+| Failure: an error, a recovered panic (BR-MIA-54), a nil set, a set with zero keys, or a value that is not a `jwk.Set` | The old set, `fetchedAt`, `refreshAt`, `expiresAt`, and `staleUntil`. `cooldownUntil = now + 30 s`. `lastErr` = the error. |
 
 A failure never replaces a key set. A failure never extends `staleUntil`.
 
@@ -314,21 +327,28 @@ After each completed fetch, success or failure, no new fetch starts for that iss
 
 *Rationale: a caller can send tokens with random `kid` values. Without a cooldown after a failure, each such token starts a fetch while the IdP fails.*
 
-### BR-MIA-50: Four events can start a fetch
+### BR-MIA-50: Five events can start a fetch
 A fetch starts only if no fetch runs for that issuer and now ≥ `cooldownUntil`:
 
 1. **Prefetch.** `Prefetch(ctx)` starts one fetch for each issuer and returns at once (BR-MIA-56).
-2. **No usable keys.** A request routed to the issuer finds no usable keys.
-3. **Stale keys.** A request routed to the issuer finds stale keys. The request uses the stale keys and does not wait.
+2. **No usable keys.** A request routed to the issuer finds no usable keys (no key set yet, or expired keys).
+3. **Due keys.** A request routed to the issuer finds keys in the state "due" (BR-MIA-42). The request uses the keys and does not wait.
 4. **Kid miss.** A request routed to the issuer has the correct `alg` (BR-MIA-38) and a `kid` that is not in the usable keys.
+5. **Stale keys.** A request routed to the issuer finds keys in the state "stale" (BR-MIA-42). The request waits only if no fetch failed since the last success (BR-MIA-51).
+
+There is no timer. A fetch starts only through these five events.
 
 ### BR-MIA-51: A request waits for a fetch for at most 2 s
-In cases 2 and 4 of BR-MIA-50, a request waits for the running fetch, also if the fetch started before the request. The wait ends at the first of these events: the fetch completes, 2 s pass, or the request context ends. In case 3, the request does not wait. If no fetch runs and the cooldown blocks a new one, the request does not wait.
+In cases 2, 4, and 5 of BR-MIA-50, a request waits for the running fetch, also if the fetch started before the request. The wait ends at the first of these events: the fetch completes, the wait deadline passes, or the request context ends. In case 3, the request does not wait. If no fetch runs and the cooldown blocks a new one, the request does not wait. In case 5, the request then uses the stale keys at once.
+
+In case 5, the request waits only if `lastErr` of the snapshot is nil. If `lastErr` is not nil (a fetch failed since the last success), the request starts a fetch if the cooldown permits, does not wait for it, and uses the stale keys at once. Cases 2 and 4 always wait as described.
+
+`Validate` sets one wait deadline for each token: 2 s after `Validate` starts. All candidates of the token (BR-MIA-31) use this deadline. Thus a token with two candidates also waits at most 2 s in total. If the deadline has passed, a candidate does not wait.
 
 After the wait, the request reads the snapshot again.
 
 ### BR-MIA-52: A token without `kid` never causes a kid miss
-If the token header has no `kid`, the cache does not start a fetch for a kid miss. The validator uses the key set as it is. If the set has exactly one key, the v3 validator uses that key (`jws.WithUseDefault(true)`). If the set has two or more keys, the result is `invalid`. A token without `kid` can still start a fetch through case 2 or 3 of BR-MIA-50.
+If the token header has no `kid`, the cache does not start a fetch for a kid miss. The validator uses the key set as it is. If the set has exactly one key, the v3 validator uses that key (`jws.WithUseDefault(true)`). If the set has two or more keys, the result is `invalid`. A token without `kid` can still start a fetch through case 2, 3, or 5 of BR-MIA-50.
 
 ### BR-MIA-53: The result after the wait
 | Snapshot after the wait | Token `kid` | Result |
@@ -337,6 +357,8 @@ If the token header has no `kid`, the cache does not start a fetch for a kid mis
 | Usable keys | Present, and not in the keys | `unknown_kid` |
 | No usable keys, and a fetch runs | Any | `keys_unavailable`, `RetryAfter = 5 s` |
 | No usable keys, and no fetch runs | Any | `keys_unavailable`, `RetryAfter = 30 s` |
+
+In case 5 of BR-MIA-50, stale keys are still usable after a failed or slow refresh. Thus the first two rows apply, and the request uses the old keys.
 
 *Decision: 503 for "no usable keys", and 401 for an unknown `kid`. Rationale: with no keys, the server cannot verify any token of that issuer. A 401 then makes clients get new tokens again and again from an IdP that already has a problem. With keys, an unknown `kid` comes from the token, and a caller can choose any `kid`. A 503 for it lets each caller make the server send 5xx responses and start alerts.*
 
@@ -410,9 +432,11 @@ This rule implements REQ-SEC-12, which the code does not obey today: no log line
 | A fetch panicked | ERROR | `jwks fetch panicked` |
 | A fetch succeeded, and the set of `kid` values changed | INFO | `jwks keys updated` |
 | A fetch succeeded, and the set of `kid` values did not change | DEBUG | `jwks keys updated` |
-| The stale limit passed, and the keys are no longer usable | ERROR | `jwks keys expired` |
+| A request has no usable keys after the wait, and the snapshot has an old key set (the stale limit passed) | ERROR | `jwks keys expired` |
 
-The fields are in the interface specification, section 5.2. The first successful fetch counts as a change. The cache writes `jwks keys expired` one time for each transition from usable to expired. It does not write it again until a successful fetch.
+The fields are in the interface specification, section 5.2. The first successful fetch counts as a change.
+
+The cache writes `jwks keys expired` after the wait of BR-MIA-51 (or at once, if the request does not wait), and only if the request still has no usable keys. Thus an issuer with no traffic for a long time, whose next fetch succeeds in the wait, writes no ERROR. The cache writes this line one time for each transition from usable to expired. It does not write it again until a successful fetch. The field `last_error` is the text of `lastErr` of the snapshot (the last failed fetch since the last success), or `""` if no fetch failed since the last success (for example, the fetch still runs).
 
 The `error` field holds at most 1,024 bytes of the error text. A longer text is cut at 1,024 bytes, and the field ends with `...(truncated)`. *Rationale: on an HTTP status that is not 2xx, the v3 discovery code puts up to 1 MiB of the response body into the error text (`internal/oidc/oidc.go:77-80`).*
 
@@ -434,7 +458,7 @@ The fetch logs are rare: at most one fetch each 30 s for each issuer (BR-MIA-49)
 ### BR-MIA-77: The key cache has three metrics for each issuer
 `pkg/jwtauth` registers these metrics when the caller gives a registerer (interface specification, section 6):
 
-- `jwks_fetch_total{issuer, result}`, with `result` = `success`, `error`, or `panic`.
+- `jwks_fetch_total{issuer, result}`, with `result` = `success`, `error`, or `panic`. The constructor makes the three series of each issuer with the value 0. *Rationale: `increase()` does not count the first sample of a new series. Without these zero series, the first failed fetch or the first panic of an issuer is not counted, and the alerts of the interface specification section 7 do not fire for it.*
 - `jwks_fetch_duration_seconds{issuer}`, a histogram of each completed fetch.
 - `jwks_last_success_timestamp_seconds{issuer}`, the Unix time of the last successful fetch.
 
@@ -443,7 +467,7 @@ OpenTAMS registers them with the subsystem `auth` through `Registry.NamespacedRe
 The fetch duration metric satisfies REQ-REL-16 (a latency metric on each external dependency call).
 
 ### BR-MIA-78: The label values are bounded
-`issuer` has N + 2 values (N internal names, `external`, `_unmatched`). `outcome` has 9 values (`ok` and the 8 values of BR-MIA-71). `result` has 3 values. No label contains a claim value.
+`issuer` has N + 2 values (N internal names, `external`, `_unmatched`). In development mode (BR-MIA-08), the `DevProvider` accepts each token, and the only values are `dev` and `_unmatched`. `outcome` has 9 values (`ok` and the 8 values of BR-MIA-71). `result` has 3 values. No label contains a claim value.
 
 ## 9. Helm chart
 
