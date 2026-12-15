@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -481,7 +482,9 @@ func Test_TC_MIA_092_RemovedKeyFailsAfterSwap(t *testing.T) {
 	requireCode(t, err, ErrUnknownKID)
 }
 
-// TC-MIA-093: swaps during validations have no data race
+// TC-MIA-093: swaps during validations have no data race.
+// The run ends when 6 fetches have completed (10 s deadline), not after a
+// fixed time, so it does not depend on scheduler speed.
 func Test_TC_MIA_093_SwapsDuringValidations(t *testing.T) {
 	e := newCacheEnv(t, WithTimingsForTest(time.Second, 200*time.Millisecond, 0))
 	e.warm(t)
@@ -489,6 +492,8 @@ func Test_TC_MIA_093_SwapsDuringValidations(t *testing.T) {
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	var failures atomic.Int64
+	const wantFetches = 6
+	baseFetches := fetchCount(e.logs)
 	for range 8 {
 		wg.Add(1)
 		go func() {
@@ -504,34 +509,33 @@ func Test_TC_MIA_093_SwapsDuringValidations(t *testing.T) {
 					t.Errorf("Validate: %v", err)
 					return
 				}
+				runtime.Gosched()
 			}
 		}()
 	}
-	wg.Add(1)
+	done := make(chan struct{})
 	go func() {
-		defer wg.Done()
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-			}
+		defer close(done)
+		defer close(stop)
+		deadline := time.Now().Add(10 * time.Second)
+		for fetchCount(e.logs)-baseFetches < wantFetches && time.Now().Before(deadline) {
 			e.idp.AddKey("ES256")
 			hits, fetches := e.idp.JWKSHits(), fetchCount(e.logs)
 			e.clk.Advance(testTTL + time.Second)
 			// Wait for the hit and for the publish: an advance while the
 			// fetch still runs is absorbed by that fetch and starts none.
-			deadline := time.Now().Add(time.Second)
-			for (e.idp.JWKSHits() == hits || fetchCount(e.logs) == fetches) && time.Now().Before(deadline) {
+			waitEnd := time.Now().Add(time.Second)
+			for (e.idp.JWKSHits() == hits || fetchCount(e.logs) == fetches) && time.Now().Before(waitEnd) {
 				time.Sleep(time.Millisecond)
 			}
 		}
 	}()
-	time.Sleep(500 * time.Millisecond)
-	close(stop)
+	<-done
 	wg.Wait()
-	t.Logf("JWKS hits in 500 ms: %d", e.idp.JWKSHits())
+	completed := fetchCount(e.logs) - baseFetches
+	t.Logf("JWKS hits: %d, fetches completed: %d", e.idp.JWKSHits(), completed)
 	assert.Zero(t, failures.Load())
+	assert.GreaterOrEqual(t, completed, wantFetches, "fetches completed before the 10 s deadline")
 	assert.Greater(t, e.idp.JWKSHits(), int64(5))
 }
 
