@@ -334,12 +334,12 @@ func (c *keyCache) keys(ctx context.Context, kid string, hasKID bool, deadline t
 4. If `hit` and `now.Before(s.refreshAt)`, return `s.set`. (Fresh.)
 5. If `hit` and `now.Before(s.expiresAt)`, call `c.trigger(ctx)` and do not wait. Return `s.set`. (Due: BR-MIA-50 case 3.)
 6. If `hit` and `s.lastErr != nil` (stale keys, and a fetch failed since the last success: BR-MIA-50 case 5), call `c.trigger(ctx)` and do not wait. Return `s.set`.
-7. Else (stale keys with `s.lastErr == nil`, no usable keys, or a kid miss: cases 5, 2, and 4): `ch := c.trigger(ctx)`. If `ch != nil` and `d := time.Until(deadline); d > 0`, wait for the first of: `<-ch`, a timer of `d`, `<-ctx.Done()`. Stop the timer. If `ch == nil` (the cooldown blocks a fetch, and no fetch runs), do not wait.
+7. Else (stale keys with `s.lastErr == nil`, no usable keys, or a kid miss: cases 5, 2, and 4): `ch := c.trigger(ctx)`. If `ch != nil` and `d := time.Until(deadline); d > 0` and `ctx` is not done, wait for the first of: `<-ch`, a timer of `d`, `<-ctx.Done()`. Stop the timer. If `ch != nil` and the deadline has passed or `ctx` is done, read `ch` without a block. If `ch != nil` and the call did not receive from `ch`, set `fetchRunning = true`. If `ch == nil` (the cooldown blocks a fetch, and no fetch runs), do not wait.
 8. `s = c.cur.Load()`. `now = c.now()`. Compute `usable` again.
 9. If `usable`: if `hasKID && !hasKey(s.set, kid)`, return `unknown_kid`. Else return `s.set`. (Stale keys are still usable here. Thus after a failed or slow refresh, the request uses the old keys: BR-MIA-42.)
 10. Else (no usable keys):
     1. If `len(s.kids) > 0` (an old key set with keys, past the stale limit) and `c.expiredLogged.CompareAndSwap(false, true)`, write `jwks keys expired` (BR-MIA-72). A set with zero keys does not write this line. `last_error` is `s.lastErr.Error()` cut to 1,024 bytes, or `""` if `s.lastErr` is nil.
-    2. If `c.inFlight.Load()`, return `keys_unavailable` with `RetryAfter: c.tm.retryInFlight`. Else with `RetryAfter: c.tm.retryIdle`.
+    2. If `fetchRunning` or `c.inFlight.Load()`, return `keys_unavailable` with `RetryAfter: c.tm.retryInFlight`. Else with `RetryAfter: c.tm.retryIdle`. (`fetchRunning` is necessary: the fetch goroutine sets `inFlight` only when it starts, so a call that does not wait can see `inFlight == false` for the fetch that it started.)
 
 A kid miss (case 4) waits also when `s.lastErr != nil`: step 6 applies only to a token whose `kid` is in the stale keys. The cooldown limits these waits to one fetch each 30 s.
 

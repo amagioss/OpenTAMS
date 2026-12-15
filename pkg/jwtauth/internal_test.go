@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -168,6 +169,41 @@ func Test_TC_MIA_091_RefreshChecksCooldown(t *testing.T) {
 	c.refresh(context.Background())
 	assert.Zero(t, calls.Load())
 	assert.Same(t, s, c.cur.Load())
+}
+
+// TC-MIA-090: Retry-After is 5 s when the wait ends before the started fetch
+// marks itself as running. GOMAXPROCS(1) keeps the fetch goroutine from
+// running before keys returns.
+func Test_TC_MIA_090_RetryAfterFetchJustStarted(t *testing.T) {
+	rows := []struct {
+		name     string
+		ctx      func() context.Context
+		deadline func() time.Time
+	}{
+		{"deadline passed", context.Background, func() time.Time { return time.Now().Add(-time.Second) }},
+		{"request cancelled", func() context.Context {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx
+		}, func() time.Time { return time.Now().Add(time.Minute) }},
+	}
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			for range 20 {
+				gate := make(chan struct{})
+				c := newTestCache(func(context.Context) (any, error) {
+					<-gate
+					return nil, errors.New("closed")
+				})
+				_, verr := c.keys(r.ctx(), "k1", true, r.deadline())
+				close(gate)
+				require.NotNil(t, verr)
+				require.Equal(t, ErrKeysUnavailable, verr.Code)
+				require.Equal(t, 5*time.Second, verr.RetryAfter)
+			}
+		})
+	}
 }
 
 type countingValidator struct {

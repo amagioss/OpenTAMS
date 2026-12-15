@@ -522,6 +522,7 @@ All tests of this section use F1, F2, and F3 unless the test gives other values.
 **TC-MIA-090: `Retry-After` 5 while a fetch runs.** Unit.
 - Given: cold cache. Hold the gate. F3 with `maxWait = 100ms`.
 - Then: `ErrKeysUnavailable`, `RetryAfter = 5s`.
+- Also (internal test of `keys`, fetch function that blocks, `GOMAXPROCS(1)` so that the fetch goroutine does not start before `keys` returns, 20 times for each row): row 1, a deadline 1 s in the past; row 2, a cancelled `ctx` and a deadline 1 min in the future. Each call gives `ErrKeysUnavailable` with `RetryAfter = 5s`, not `30s`.
 - Rules: BR-MIA-53.
 
 **TC-MIA-091: The refresh examines the cooldown again.** Unit (internal test).

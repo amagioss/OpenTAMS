@@ -82,16 +82,9 @@ func (c *keyCache) keys(ctx context.Context, kid string, hasKID bool, deadline t
 		return s.set, nil
 	}
 
+	fetchRunning := false
 	if ch := c.trigger(ctx); ch != nil {
-		if d := time.Until(deadline); d > 0 {
-			timer := time.NewTimer(d)
-			select {
-			case <-ch:
-			case <-timer.C:
-			case <-ctx.Done():
-			}
-			timer.Stop()
-		}
+		fetchRunning = !waitFetch(ctx, ch, deadline)
 	}
 
 	s = c.cur.Load()
@@ -113,10 +106,35 @@ func (c *keyCache) keys(ctx context.Context, kid string, hasKID bool, deadline t
 			zap.String("last_error", lastErr),
 		)
 	}
-	if c.inFlight.Load() {
+	if fetchRunning || c.inFlight.Load() {
 		return nil, &ValidationError{Code: ErrKeysUnavailable, RetryAfter: c.tm.retryInFlight}
 	}
 	return nil, &ValidationError{Code: ErrKeysUnavailable, RetryAfter: c.tm.retryIdle}
+}
+
+// waitFetch reports whether the fetch of ch completed before deadline and before
+// ctx is done. A false result means that the fetch still runs, even if it has
+// not yet set inFlight.
+func waitFetch(ctx context.Context, ch <-chan singleflight.Result, deadline time.Time) bool {
+	d := time.Until(deadline)
+	if d <= 0 || ctx.Err() != nil {
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ch:
+		return true
+	case <-timer.C:
+		return false
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // trigger starts a fetch or joins the running one. It returns nil if the
