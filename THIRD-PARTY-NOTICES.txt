@@ -45,10 +45,10 @@ License Terms:
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
-github.com/auth0/go-jwt-middleware/v2
+github.com/auth0/go-jwt-middleware/v3
 
-Module: github.com/auth0/go-jwt-middleware/v2
-Version: v2.3.1
+Module: github.com/auth0/go-jwt-middleware/v3
+Version: v3.4.1
 License: The MIT License
 Copyright: Copyright (c) 2015 Auth0, Inc. <support@auth0.com> (http://auth0.com)
 SPDX-License-Identifier: MIT
@@ -676,6 +676,204 @@ License Terms:
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
+github.com/lestrrat-go/blackmagic
+
+Module: github.com/lestrrat-go/blackmagic
+Version: v1.0.4
+License: The MIT License
+Copyright: Copyright (c) 2021 lestrrat-go
+SPDX-License-Identifier: MIT
+License file: LICENSE (sha256 b9b5b03485eb7446da7ecad22178664a53c7fcecceb74d69f905819a807d710e)
+
+License Terms:
+
+    MIT License
+
+    Copyright (c) 2021 lestrrat-go
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+github.com/lestrrat-go/dsig
+
+Module: github.com/lestrrat-go/dsig
+Version: v1.0.0
+License: The MIT License
+Copyright: Copyright (c) 2025 lestrrat-go
+SPDX-License-Identifier: MIT
+License file: LICENSE (sha256 e3b1f8ee1abc27b58f28372cbcb539168766d6de71bcebad4146b8d05ba408e1)
+
+License Terms:
+
+    MIT License
+
+    Copyright (c) 2025 lestrrat-go
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+github.com/lestrrat-go/httpcc
+
+Module: github.com/lestrrat-go/httpcc
+Version: v1.0.1
+License: The MIT License
+Copyright: Copyright (c) 2020 lestrrat-go
+SPDX-License-Identifier: MIT
+License file: LICENSE (sha256 d5c8d4935994cfcfbc53d12fe756b28316858736d6e0a61acaff5fe4a84fca12)
+
+License Terms:
+
+    MIT License
+
+    Copyright (c) 2020 lestrrat-go
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+github.com/lestrrat-go/httprc/v3
+
+Module: github.com/lestrrat-go/httprc/v3
+Version: v3.0.3
+License: The MIT License
+Copyright: Copyright (c) 2022 lestrrat
+SPDX-License-Identifier: MIT
+License file: LICENSE (sha256 4f4b72f6680d92713562d527612f6b016a0d50c5b47e6b5d39f177bb23d8ce52)
+
+License Terms:
+
+    MIT License
+
+    Copyright (c) 2022 lestrrat
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+github.com/lestrrat-go/jwx/v3
+
+Module: github.com/lestrrat-go/jwx/v3
+Version: v3.0.13
+License: The MIT License
+Copyright: Copyright (c) 2015 lestrrat
+SPDX-License-Identifier: MIT
+License file: LICENSE (sha256 0c4868a07b1c2dbb67c75767b4f1b2936c392d02ca2c7ee9827cac1a9d60ab1d)
+
+License Terms:
+
+    The MIT License (MIT)
+
+    Copyright (c) 2015 lestrrat
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+github.com/lestrrat-go/option/v2
+
+Module: github.com/lestrrat-go/option/v2
+Version: v2.0.0
+License: The MIT License
+Copyright: Copyright (c) 2021 lestrrat-go
+SPDX-License-Identifier: MIT
+License file: LICENSE (sha256 b9b5b03485eb7446da7ecad22178664a53c7fcecceb74d69f905819a807d710e)
+
+License Terms:
+
+    MIT License
+
+    Copyright (c) 2021 lestrrat-go
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
 github.com/mattn/go-isatty
 
 Module: github.com/mattn/go-isatty
@@ -927,6 +1125,39 @@ License Terms:
 
     Copyright (c) 2012-2020 Ugorji Nwoke.
     All rights reserved.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+github.com/valyala/fastjson
+
+Module: github.com/valyala/fastjson
+Version: v1.6.7
+License: The MIT License
+Copyright: Copyright (c) 2018 Aliaksandr Valialkin
+SPDX-License-Identifier: MIT
+License file: LICENSE (sha256 424ae79c5b44daa99a297005ec06496f7631fcf7a3134a1704d5a689b6a4734e)
+
+License Terms:
+
+    The MIT License (MIT)
+
+    Copyright (c) 2018 Aliaksandr Valialkin
 
     Permission is hereby granted, free of charge, to any person obtaining a copy
     of this software and associated documentation files (the "Software"), to deal
@@ -1805,21 +2036,6 @@ License Terms:
         See the License for the specific language governing permissions and
         limitations under the License.
 
-gopkg.in/go-jose/go-jose.v2
-
-Module: gopkg.in/go-jose/go-jose.v2
-Version: v2.6.3
-License: Apache 2.0 License
-Copyright: Copyright 2014 Square Inc.
-SPDX-License-Identifier: Apache-2.0
-License file: LICENSE (sha256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30)
-
-License Terms:
-
-    Licensed under the Apache 2.0 License, version 2.0. See the applicable
-    Apache 2.0 License text in the LICENSE file at the root of this
-    repository.
-
 gopkg.in/yaml.v3
 
 Module: gopkg.in/yaml.v3
@@ -2330,7 +2546,7 @@ License Terms:
 google.golang.org/protobuf
 
 Module: google.golang.org/protobuf
-Version: v1.36.10
+Version: v1.36.11
 License: The BSD 3-Clause License
 Copyright: Copyright (c) 2018 The Go Authors. All rights reserved.
 SPDX-License-Identifier: BSD-3-Clause
