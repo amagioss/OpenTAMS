@@ -418,6 +418,7 @@ All tests of this section use F1, F2, and F3 unless the test gives other values.
   - Then: success, after 1 new JWKS hit. F7 has no ERROR line `jwks keys expired`.
 - Row 3 (IdP slow): hold the gate. Advance by 4 × TTL. One `Validate`.
   - Then: `ErrKeysUnavailable` with `RetryAfter = 5s`, after the wait of F3. F7 has one ERROR line `jwks keys expired` with `last_error = ""`.
+- Row 4 (internal test of `reportExpired`, one line for each key set): publish a set with `k1`, report it twice: 1 line. Publish a failed fetch, report the current snapshot: still 1 line. Publish a new set with `k1`, report the first (replaced) snapshot: still 1 line. Report the new snapshot twice: 2 lines.
 - Rules: BR-MIA-42, BR-MIA-48, BR-MIA-50 (case 2), BR-MIA-72.
 
 **TC-MIA-074: Each fetch does discovery.** Unit.

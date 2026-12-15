@@ -205,6 +205,7 @@ type snapshot struct {
 	staleUntil    time.Time
 	cooldownUntil time.Time
 	lastErr       error
+	generation    uint64 // old.generation + 1 on each success; a failure keeps it
 }
 
 type keyCache struct {
@@ -216,7 +217,7 @@ type keyCache struct {
 	cur             atomic.Pointer[snapshot]
 	sf              singleflight.Group
 	inFlight        atomic.Bool
-	expiredLogged   atomic.Bool
+	expiredLogged   atomic.Uint64 // the generation of the last key set reported as expired
 	log             *zap.Logger
 	m               *cacheMetrics // nil-safe
 }
@@ -338,7 +339,7 @@ func (c *keyCache) keys(ctx context.Context, kid string, hasKID bool, deadline t
 8. `s = c.cur.Load()`. `now = c.now()`. Compute `usable` again.
 9. If `usable`: if `hasKID && !hasKey(s.set, kid)`, return `unknown_kid`. Else return `s.set`. (Stale keys are still usable here. Thus after a failed or slow refresh, the request uses the old keys: BR-MIA-42.)
 10. Else (no usable keys):
-    1. If `len(s.kids) > 0` (an old key set with keys, past the stale limit) and `c.expiredLogged.CompareAndSwap(false, true)`, write `jwks keys expired` (BR-MIA-72). A set with zero keys does not write this line. `last_error` is `s.lastErr.Error()` cut to 1,024 bytes, or `""` if `s.lastErr` is nil.
+    1. `c.reportExpired(s)`: if `len(s.kids) > 0` (an old key set with keys, past the stale limit), `s.generation` is the generation of the published snapshot, and `s.generation` is higher than `c.expiredLogged`, set `c.expiredLogged` to `s.generation` with a compare-and-swap loop and write `jwks keys expired` (BR-MIA-72). Thus a request that loaded a snapshot before a successful fetch writes no line for the replaced key set, and the next expired key set still writes its line. A set with zero keys does not write this line. `last_error` is `s.lastErr.Error()` cut to 1,024 bytes, or `""` if `s.lastErr` is nil.
     2. If `fetchRunning` or `c.inFlight.Load()`, return `keys_unavailable` with `RetryAfter: c.tm.retryInFlight`. Else with `RetryAfter: c.tm.retryIdle`. (`fetchRunning` is necessary: the fetch goroutine sets `inFlight` only when it starts, so a call that does not wait can see `inFlight == false` for the fetch that it started.)
 
 A kid miss (case 4) waits also when `s.lastErr != nil`: step 6 applies only to a token whose `kid` is in the stale keys. The cooldown limits these waits to one fetch each 30 s.
@@ -422,11 +423,11 @@ func (c *keyCache) publish(set jwk.Set, kids []string, err error, dur time.Durat
 
 1. If `err == nil && set == nil`, set `err = errNoKeys`.
 2. `old := c.cur.Load()`. `now := c.now()`.
-3. If `err == nil`: `next := &snapshot{set, kids, now, now + ttl*4/5, now + ttl, now + staleFactor*ttl, now + cooldown, nil}` (fields in the sequence of section 4.2).
+3. If `err == nil`: `next := &snapshot{set, kids, now, now + ttl*4/5, now + ttl, now + staleFactor*ttl, now + cooldown, nil, old.generation + 1}` (fields in the sequence of section 4.2).
 4. Else: `cp := *old`. `cp.cooldownUntil = now + cooldown`. `cp.lastErr = err`. `next := &cp`.
 5. `c.cur.Store(next)`.
 6. Metrics: `jwks_fetch_total{result}` (`success`, `panic` if `errors.Is(err, errFetchPanicked)`, else `error`), `jwks_fetch_duration_seconds` with `dur`, and on success `jwks_last_success_timestamp_seconds` = `now.Unix()`.
-7. Logs: on success with `len(kids) == 0`, `jwks keys empty` at WARN. On another success, `jwks keys updated` at INFO if `!slices.Equal(old.kids, kids) || old.set == nil`, else at DEBUG. On each success, `c.expiredLogged.Store(false)`. On an error that is not a panic, `jwks fetch failed` at WARN with the error text cut to 1,024 bytes (BR-MIA-72).
+7. Logs: on success with `len(kids) == 0`, `jwks keys empty` at WARN. On another success, `jwks keys updated` at INFO if `!slices.Equal(old.kids, kids) || old.set == nil`, else at DEBUG. On an error that is not a panic, `jwks fetch failed` at WARN with the error text cut to 1,024 bytes (BR-MIA-72).
 
 `publish` must not panic. Do not call methods of `set` in `publish`.
 

@@ -206,6 +206,35 @@ func Test_TC_MIA_090_RetryAfterFetchJustStarted(t *testing.T) {
 	}
 }
 
+// TC-MIA-073: "jwks keys expired" comes once for each expired key set, also
+// when a request reports an old set after a newer set was published.
+func Test_TC_MIA_073_ExpiredLogOncePerKeySet(t *testing.T) {
+	c := newTestCache(nil)
+	log, logs := newLogs()
+	c.log = log
+	expired := func() int { return len(linesOf(logs, "jwks keys expired")) }
+
+	c.publish(jwk.NewSet(), []string{"k1"}, nil, 0)
+	first := c.cur.Load()
+	c.reportExpired(first)
+	c.reportExpired(first)
+	require.Equal(t, 1, expired(), "one line for the first expired set")
+
+	c.publish(nil, nil, errors.New("boom"), 0)
+	c.reportExpired(c.cur.Load())
+	require.Equal(t, 1, expired(), "a failed fetch keeps the same key set")
+
+	c.publish(jwk.NewSet(), []string{"k1"}, nil, 0)
+	second := c.cur.Load()
+	c.reportExpired(first)
+	require.Equal(t, 1, expired(), "a late report of the replaced set writes no line")
+
+	c.reportExpired(second)
+	require.Equal(t, 2, expired(), "the next expired set writes its own line")
+	c.reportExpired(second)
+	assert.Equal(t, 2, expired())
+}
+
 type countingValidator struct {
 	inner tokenValidator
 	calls atomic.Int64

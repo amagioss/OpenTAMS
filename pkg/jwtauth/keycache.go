@@ -32,7 +32,8 @@ type snapshot struct {
 	expiresAt     time.Time
 	staleUntil    time.Time
 	cooldownUntil time.Time
-	lastErr       error // the last failed fetch since the last success
+	lastErr       error  // the last failed fetch since the last success
+	generation    uint64 // counts the successful fetches; a failed fetch keeps it
 }
 
 type keyCacheConfig struct {
@@ -50,7 +51,7 @@ type keyCache struct {
 	cur           atomic.Pointer[snapshot]
 	sf            singleflight.Group
 	inFlight      atomic.Bool
-	expiredLogged atomic.Bool
+	expiredLogged atomic.Uint64 // the generation of the last key set reported as expired
 }
 
 func newKeyCache(cfg keyCacheConfig) *keyCache {
@@ -94,22 +95,39 @@ func (c *keyCache) keys(ctx context.Context, kid string, hasKID bool, deadline t
 		}
 		return s.set, nil
 	}
-	if len(s.kids) > 0 && c.expiredLogged.CompareAndSwap(false, true) {
-		lastErr := ""
-		if s.lastErr != nil {
-			lastErr = truncate(s.lastErr.Error())
-		}
-		c.log.Error("jwks keys expired",
-			zap.String("issuer", c.name),
-			zap.String("issuer_url", c.issuerURL),
-			zap.String("last_success", s.fetchedAt.UTC().Format(time.RFC3339)),
-			zap.String("last_error", lastErr),
-		)
-	}
+	c.reportExpired(s)
 	if fetchRunning || c.inFlight.Load() {
 		return nil, &ValidationError{Code: ErrKeysUnavailable, RetryAfter: c.tm.retryInFlight}
 	}
 	return nil, &ValidationError{Code: ErrKeysUnavailable, RetryAfter: c.tm.retryIdle}
+}
+
+// reportExpired writes "jwks keys expired" for s, an unusable snapshot, once
+// for each key set. It writes nothing for a key set older than the published
+// one, or older than one already reported.
+func (c *keyCache) reportExpired(s *snapshot) {
+	if len(s.kids) == 0 || s.generation != c.cur.Load().generation {
+		return
+	}
+	for {
+		reported := c.expiredLogged.Load()
+		if s.generation <= reported {
+			return
+		}
+		if c.expiredLogged.CompareAndSwap(reported, s.generation) {
+			break
+		}
+	}
+	lastErr := ""
+	if s.lastErr != nil {
+		lastErr = truncate(s.lastErr.Error())
+	}
+	c.log.Error("jwks keys expired",
+		zap.String("issuer", c.name),
+		zap.String("issuer_url", c.issuerURL),
+		zap.String("last_success", s.fetchedAt.UTC().Format(time.RFC3339)),
+		zap.String("last_error", lastErr),
+	)
 }
 
 // waitFetch reports whether the fetch of ch completed before deadline and before
@@ -231,6 +249,7 @@ func (c *keyCache) publish(set jwk.Set, kids []string, err error, dur time.Durat
 			expiresAt:     now.Add(c.ttl),
 			staleUntil:    now.Add(time.Duration(c.tm.staleFactor) * c.ttl),
 			cooldownUntil: now.Add(c.tm.cooldown),
+			generation:    old.generation + 1,
 		}
 	} else {
 		cp := *old
@@ -243,10 +262,8 @@ func (c *keyCache) publish(set jwk.Set, kids []string, err error, dur time.Durat
 
 	switch {
 	case err == nil && len(kids) == 0:
-		c.expiredLogged.Store(false)
 		c.log.Warn("jwks keys empty", zap.String("issuer", c.name), zap.String("issuer_url", c.issuerURL))
 	case err == nil:
-		c.expiredLogged.Store(false)
 		level := zapcore.DebugLevel
 		if old.set == nil || !slices.Equal(old.kids, kids) {
 			level = zapcore.InfoLevel
