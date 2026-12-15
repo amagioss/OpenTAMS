@@ -26,7 +26,6 @@ import (
 	"github.com/amagioss/opentams/internal/service/flow"
 	"github.com/amagioss/opentams/internal/service/segment"
 	"github.com/amagioss/opentams/internal/service/storage"
-	"github.com/amagioss/opentams/pkg/jwtauth"
 	"github.com/amagioss/opentams/pkg/logger"
 	"github.com/amagioss/opentams/pkg/metrics"
 )
@@ -268,24 +267,26 @@ func buildAuth(cfg *config.Config) (auth.Provider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse external issuer URL: %w", err)
 	}
-	issuers := []jwtauth.IssuerConfig{
-		{Name: "external", IssuerURL: extURL, Audience: []string{cfg.AuthExternalAudience}},
+	authCfg := auth.Config{
+		ExternalIssuerURL: extURL,
+		ExternalAudience:  cfg.AuthExternalAudience,
+		CacheTTL:          cfg.AuthJWKSTTL,
 	}
-	// Internal auth is optional (config enforces both-or-neither). Only register
-	// the internal issuer when it is configured; otherwise jwtauth.New rejects
-	// the empty issuer URL.
 	if cfg.AuthInternalIssuerURL != "" {
 		intURL, err := url.Parse(cfg.AuthInternalIssuerURL)
 		if err != nil {
 			return nil, fmt.Errorf("parse internal issuer URL: %w", err)
 		}
-		issuers = append(issuers, jwtauth.IssuerConfig{
-			Name: "internal", IssuerURL: intURL, Audience: []string{cfg.AuthInternalAudience},
-		})
+		authCfg.Internal = []auth.InternalIssuer{{
+			Name:            "internal",
+			IssuerURL:       intURL,
+			Audience:        cfg.AuthInternalAudience,
+			AllowedSubjects: cfg.AuthInternalAllowedSubjects,
+		}}
 	}
-	v, err := jwtauth.New(cfg.AuthJWKSTTL, issuers...)
+	p, err := auth.NewJWTProvider(authCfg)
 	if err != nil {
 		return nil, fmt.Errorf("build JWT validator: %w", err)
 	}
-	return auth.NewJWTProvider(v, cfg.AuthInternalAllowedSubjects), nil
+	return p, nil
 }

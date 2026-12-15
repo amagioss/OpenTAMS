@@ -91,7 +91,7 @@ func baseCfg() *config.Config {
 func allowAllAuth() *fakeAuth {
 	return &fakeAuth{
 		validate: func(context.Context, string) (*auth.Principal, error) {
-			return &auth.Principal{Subject: "tester", IssuerType: "test"}, nil
+			return &auth.Principal{Subject: "tester", IssuerName: "test"}, nil
 		},
 	}
 }
