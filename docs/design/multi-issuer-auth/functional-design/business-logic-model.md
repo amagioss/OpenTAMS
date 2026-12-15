@@ -266,8 +266,8 @@ func parseUnverified(raw string) (tokenInfo, error)
 1. `parts := strings.Split(raw, ".")`. If `len(parts) != 3`, return an error.
 2. Decode `parts[0]` and `parts[1]` with `base64.RawURLEncoding`. If one fails, return an error.
 3. `json.Unmarshal` each into `map[string]json.RawMessage`. If one fails, or a map is nil (the JSON was `null`), return an error.
-4. Header: for `alg` and `kid`, if the key is present, unmarshal into a `string`. If that fails, return an error. `hasKID` is true if the key `kid` is present.
-5. Payload: same for `iss`. For `exp`, if present, unmarshal into `float64`. If that fails, set `hasExp = false` (jwx rejects the token later as `invalid`). Else `exp = time.Unix(int64(v), 0)`.
+4. Header: for `alg` and `kid`, if the key is present, unmarshal into a `string`. If the value is `null`, or the unmarshal fails, return an error. (`json.Unmarshal` accepts `null` for a `string` and does not change it, so the code checks for `null` first.) `hasKID` is true if the key `kid` is present.
+5. Payload: same for `iss`. For `exp`, if present, unmarshal into `float64`. If the value is `null`, or the unmarshal fails, set `hasExp = false` (jwx rejects the token later as `invalid`). Else `exp = time.Unix(int64(v), 0)`.
 
 Each returned error gives the class `malformed`. The function does not verify a signature.
 

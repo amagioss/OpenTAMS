@@ -204,7 +204,6 @@ func Test_TC_MIA_047_NoIss(t *testing.T) {
 	rows := map[string]map[string]any{
 		"absent": claimsOf(idp, map[string]any{"iss": nil}),
 		"empty":  claimsOf(idp, map[string]any{"iss": ""}),
-		"null":   claimsOf(idp, map[string]any{"iss": jsonNull{}}),
 	}
 	for name, claims := range rows {
 		t.Run(name, func(t *testing.T) {
@@ -242,6 +241,9 @@ func Test_TC_MIA_048_Malformed(t *testing.T) {
 		"iss number":        goodHeader + "." + b64(`{"iss":5}`) + ".sig",
 		"kid number":        b64(`{"alg":"RS256","kid":5}`) + "." + goodPayload + ".sig",
 		"alg number":        b64(`{"alg":5,"kid":"k1"}`) + "." + goodPayload + ".sig",
+		"iss null":          goodHeader + "." + b64(`{"iss":null,"aud":"opentams","sub":"svc-a"}`) + ".sig",
+		"kid null":          b64(`{"alg":"RS256","kid":null}`) + "." + goodPayload + ".sig",
+		"alg null":          b64(`{"alg":null,"kid":"k1"}`) + "." + goodPayload + ".sig",
 	}
 	for name, token := range rows {
 		t.Run(name, func(t *testing.T) {
@@ -298,7 +300,7 @@ func Test_TC_MIA_053_ExpiredUnknownIssuer(t *testing.T) {
 	requireCode(t, err, ErrNoMatch)
 }
 
-// TC-MIA-054: wrong audience, bad signature, and future nbf are invalid
+// TC-MIA-054: wrong audience, bad signature, future nbf, and a rejected token with an exp that is not a number are invalid
 func Test_TC_MIA_054_Invalid(t *testing.T) {
 	idp := jwtauthtest.NewIdP(t)
 	v, err := NewWithOptions([]IssuerConfig{issuerOf(t, "a", idp)}, WithHTTPClient(idp.Client()))
@@ -312,6 +314,8 @@ func Test_TC_MIA_054_Invalid(t *testing.T) {
 		{"aud other", idp.Sign("k1", claimsOf(idp, map[string]any{"aud": "other"}), nil)},
 		{"bad signature", idp.SignWith(unpublished, "RS256", "k1", claimsOf(idp, nil), nil)},
 		{"future nbf", idp.Sign("k1", claimsOf(idp, map[string]any{"nbf": time.Now().Add(5 * time.Minute).Unix()}), nil)},
+		{"exp null", idp.Sign("k1", claimsOf(idp, map[string]any{"exp": jsonNull{}, "aud": "other"}), nil)},
+		{"exp string", idp.Sign("k1", claimsOf(idp, map[string]any{"exp": "1", "aud": "other"}), nil)},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {

@@ -323,12 +323,12 @@ The change breaks or replaces these tests of the current code. Change them in th
 - Then: `ErrNoMatch`.
 - Rules: BR-MIA-30.
 
-**TC-MIA-047: A token without `iss` is `no_match`.** Unit, `pkg/jwtauth`. Rows: no `iss`, `"iss": ""`, and `"iss": null`.
+**TC-MIA-047: A token without `iss` is `no_match`.** Unit, `pkg/jwtauth`. Rows: no `iss` and `"iss": ""`. (`"iss": null` is a TC-MIA-048 row.)
 - Then: `ErrNoMatch`. No hits.
 - Rules: BR-MIA-32.
 
-**TC-MIA-048: Malformed tokens.** Unit, `pkg/jwtauth`. Rows: `a.b`, `a.b.c.d`, a header that is not base64url (`%%%`), a header with `=` padding, header `not-json`, header `null`, header `[]`, payload `null`, `"iss": 5`, `"kid": 5`, and `"alg": 5`.
-- Then: each gives `ErrMalformed`, `Issuer = ""`. No hits on F1.
+**TC-MIA-048: Malformed tokens.** Unit, `pkg/jwtauth`. Rows: `a.b`, `a.b.c.d`, a header that is not base64url (`%%%`), a header with `=` padding, header `not-json`, header `null`, header `[]`, payload `null`, `"iss": 5`, `"kid": 5`, `"alg": 5`, `"iss": null`, `"kid": null`, and `"alg": null`.
+- Then: each gives `ErrMalformed`, `Issuer = ""`. No hits on F1 (0 discovery and 0 JWKS requests).
 - Rules: BR-MIA-32. NFR-MIA-P4.
 
 **TC-MIA-049: Three entries with one issuer URL.** Unit, `pkg/jwtauth`.
@@ -357,10 +357,12 @@ The change breaks or replaces these tests of the current code. Change them in th
 - Then: `ErrNoMatch`.
 - Rules: BR-MIA-33.
 
-**TC-MIA-054: Wrong audience, bad signature, future `nbf`.** Unit, `pkg/jwtauth`. Rows:
+**TC-MIA-054: Wrong audience, bad signature, future `nbf`, `exp` not a number.** Unit, `pkg/jwtauth`. Rows:
   - `aud = "other"`.
   - Signed with a new RSA key that F1 does not publish, header `kid = k1`.
   - `nbf = time.Now()+5m`.
+  - `"exp": null` and `aud = "other"`. (A `null` `exp` is not a number, so the token has no `exp` for the classification.)
+  - `"exp": "1"` and `aud = "other"`.
 - Then: each gives `ErrInvalid`, `Issuer = <name>`. F1 has 1 JWKS hit in total (no kid miss).
 - Rules: BR-MIA-32.
 

@@ -1,6 +1,7 @@
 package jwtauth
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -43,7 +44,7 @@ func parseUnverified(raw string) (tokenInfo, error) {
 	if _, err := stringMember(payload, "iss", &ti.iss); err != nil {
 		return ti, err
 	}
-	if rawExp, ok := payload["exp"]; ok {
+	if rawExp, ok := payload["exp"]; ok && !isNull(rawExp) {
 		var v float64
 		if json.Unmarshal(rawExp, &v) == nil {
 			ti.exp = time.Unix(int64(v), 0)
@@ -70,8 +71,17 @@ func stringMember(m map[string]json.RawMessage, key string, dst *string) (bool, 
 	if !ok {
 		return false, nil
 	}
+	if isNull(raw) {
+		return true, errMalformedToken
+	}
 	if err := json.Unmarshal(raw, dst); err != nil {
 		return true, errMalformedToken
 	}
 	return true, nil
+}
+
+// isNull reports whether raw is the JSON literal null, which json.Unmarshal
+// accepts for a string or a number without a change to the target.
+func isNull(raw json.RawMessage) bool {
+	return string(bytes.TrimSpace(raw)) == "null"
 }

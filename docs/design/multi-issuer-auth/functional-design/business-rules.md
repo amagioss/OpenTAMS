@@ -196,11 +196,11 @@ Before it verifies a token, `Validate` reads the token without verification: the
 ### BR-MIA-32: The validator puts each failure into one class
 | Class (`ErrCode`) | Condition |
 |---|---|
-| `malformed` | The token does not have three parts separated by `.`. Or the header or the payload is not base64url (no padding). Or the header or the payload is not a JSON object. Or `iss`, `kid`, or `alg` is present and is not a JSON string. |
+| `malformed` | The token does not have three parts separated by `.`. Or the header or the payload is not base64url (no padding). Or the header or the payload is not a JSON object. Or `iss`, `kid`, or `alg` is present and is not a JSON string (`null` included). |
 | `no_match` | `iss` is absent or empty. Or no configured issuer has an `IssuerURL` equal to `iss`. |
 | `keys_unavailable` | The token has candidates, and no candidate has usable keys after BR-MIA-51 and BR-MIA-53. |
 | `unknown_kid` | The token has a `kid`, a candidate has usable keys, and the `kid` is not in them after BR-MIA-53. |
-| `expired` | A candidate examined the token and rejected it, and the token has an `exp` claim earlier than the current time. |
+| `expired` | A candidate examined the token and rejected it, and the token has an `exp` claim that is a JSON number earlier than the current time. |
 | `invalid` | A candidate examined the token and rejected it for a different reason: signature, `aud`, `alg`, `nbf`, and more. |
 
 The classes `malformed` and `no_match` never cause a key fetch.
@@ -240,7 +240,7 @@ The only callers in this repository are `internal/auth` and `cmd/opentams`, and 
 ### BR-MIA-38: A wrong `alg` is `invalid` before key work
 For each candidate, `Validate` compares the `alg` of the token header with the algorithm of the candidate (BR-MIA-35) before it reads the key cache. If `alg` is absent or different, the result for that candidate is `invalid`. That candidate does no key work, starts no fetch, and does no signature check.
 
-If `alg` is present and is not a JSON string, the class is `malformed` (BR-MIA-32).
+If `alg` is present and is not a JSON string (`null` included), the class is `malformed` (BR-MIA-32).
 
 *Rationale: the v3 validator also rejects a wrong `alg` before it gets keys (`validator/validator.go:207-227`). Without this rule, the kid-miss step of the cache comes first, and a token with a wrong `alg` and a random `kid` can start a fetch.*
 
