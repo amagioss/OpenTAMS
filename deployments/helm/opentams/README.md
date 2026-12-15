@@ -36,8 +36,10 @@ helm install opentams deployments/helm/opentams \
 
 Most operator-facing config is expressed as **structured values** (e.g.
 `database.host`, `app.env`) that the chart renders inline into each pod's `env:`
-via the `opentams.env` helper. There is **no ConfigMap**: env is inline, so any
-value change mutates the pod template and triggers a rollout natively.
+via the `opentams.env` helper. Env is inline, so any value change mutates the
+pod template and triggers a rollout natively. The one ConfigMap is the internal
+issuers file (see "Auth"). It exists only when `auth.internal.issuers` is not
+empty, and a checksum annotation on the `serve` pods restarts them when it changes.
 
 Defaults live in `values.yaml`. Where a value is left empty and the binary has
 its own default (`internal/config/config.go`), the chart omits the env var so
@@ -111,35 +113,161 @@ serviceAccount:
 
 ## Auth
 
-Two independent JWT issuers (REQ-ARCH-12):
+Two kinds of JWT issuer (REQ-ARCH-12):
 
-- **External** (`auth.external.*`) — **required when `app.env != development`**.
-  Primary human/API client surface.
-- **Internal** (`auth.internal.*`) — optional, **disabled by default**,
-  both-or-neither. Service-to-service callers. When enabled, an explicit
-  `auth.internal.allowedSubjects` allowlist is **required** (fails closed).
+- **External** (`auth.external.*`). Required when `app.env != development`.
+  This is the main surface for human and API clients.
+- **Internal** (`auth.internal.issuers`). Optional. Use it for service-to-service
+  callers. The default is an empty list, which turns internal authentication off.
+  A list that is not empty turns it on.
 
-### Internal auth + projected ServiceAccount tokens
+### Internal issuers
 
-A client projects a ServiceAccount token with `audience == auth.internal.audience`,
+`auth.internal.issuers` is a list. Each entry has four keys. All four are required.
+
+```yaml
+auth:
+  internal:
+    issuers:
+      - name: cluster-a
+        issuerURL: https://oidc.cluster-a.example.com
+        audience: opentams
+        allowedSubjects:
+          - system:serviceaccount:media:loader
+          - system:serviceaccount:media:reader
+      - name: m2m
+        issuerURL: https://idp.example.com/realms/m2m
+        audience: opentams-m2m
+        allowedSubjects:
+          - svc-transcoder
+```
+
+When the list is not empty, the chart:
+
+- renders the ConfigMap `<fullname>-auth` with the key `issuers.yaml`. Its content is `internal:` followed by your list;
+- mounts the ConfigMap read-only at `/etc/opentams/auth` in the `serve` Deployment only, and sets `AUTH_ISSUERS_FILE=/etc/opentams/auth/issuers.yaml` there;
+- adds the pod annotation `checksum/auth`. A change of the list starts a rolling update.
+
+The `gc` Deployment and the `migrate` Job do not get the file.
+
+The server applies these rules to each entry:
+
+1. The list has at least one entry.
+2. `name` is a DNS label. It has 1 to 63 characters from `a-z`, `0-9`, and `-`. It starts and ends with a letter or a digit.
+3. No two entries have the same `name`.
+4. `issuerURL` is an absolute `http` or `https` URL with a host, with no `?` and no `#`. Go must not change the text when it parses it.
+5. No two entries have the same `issuerURL`.
+6. `audience` is not empty.
+7. `allowedSubjects` has at least one item. No item is empty.
+
+Also, the name `external` is reserved. If `auth.external.issuerURL` is set, no entry
+can have the same `issuerURL` and `audience` as `auth.external`.
+
+If the file breaks a rule, `opentams serve` stops at startup. Sample errors:
+
+```text
+AUTH_ISSUERS_FILE: open /etc/opentams/auth/issuers.yaml: no such file or directory
+AUTH_ISSUERS_FILE: yaml: line 4: did not find expected key
+AUTH_ISSUERS_FILE: internal[1] (m2m): audience: is required
+```
+
+The first is an access error. The second is a decode error. The third is a rule error.
+
+### Issuer URL must match exactly
+
+`issuerURL` must be equal to the `iss` claim of the token, character for character.
+A trailing `/` makes a different issuer. To see the `iss` of a token, decode its payload:
+
+```bash
+cut -d. -f2 <<<"$TOKEN" | base64 -d 2>/dev/null | jq -r .iss
+```
+
+If `base64` reports an error, add `=` padding to the payload. Compare the result with
+the `issuerURL` in the startup log line `internal issuers loaded`.
+
+### Issuers in a different cluster
+
+For an issuer in a different cluster, make sure of these three items:
+
+1. The cluster publishes its OIDC issuer.
+2. The `serve` pods can get to `<issuerURL>/.well-known/openid-configuration` and to the `jwks_uri` in it. Check the network policy, the egress proxy, and DNS.
+3. The `issuer` in the discovery document is equal to `issuerURL`.
+
+### Caveat: what the IdP grants
+
+The allowlist has subjects only. An IdP that gives tokens for this audience to more
+subjects than you intend does not open access, because each subject must be on the list.
+An IdP that lets a client choose its own `sub` value defeats the allowlist. Use an
+issuer that controls the `sub` claim.
+
+### Key cache TTL
+
+`AUTH_JWKS_TTL` is also the longest time that the server trusts a key after the IdP
+removes it. During an IdP outage, this time is 4 times the TTL. The server reads the
+keys at startup in the background. It reads them again on an unknown `kid`, at most
+once each 30 s. Set the TTL with `extraEnv` (see "Advanced tuning via `extraEnv`").
+
+### Client behaviour
+
+If the server has no usable keys for an issuer, it returns 503 with `Retry-After`.
+The client must wait that number of seconds plus a random delay. Then it sends the
+request again.
+
+### Chart checks
+
+`helm install` and `helm upgrade` refuse a bad issuer list before they change an
+object. The chart refuses a duplicate `name`, the name `external`, an `issuerURL` that
+is not an absolute `http` or `https` URL or has a query or fragment, a duplicate
+`issuerURL`, and an entry with the same `issuerURL` and `audience` as `auth.external`.
+`helm lint` shows these as an INFO line, not as an error. Use `helm template` to see
+the failure.
+
+Two cases pass the chart and stop the server at startup:
+
+- An `issuerURL` that Go changes when it parses it. For example, a space in the path.
+- An `extraEnv` entry that sets `AUTH_EXTERNAL_ISSUER_URL` or `AUTH_EXTERNAL_AUDIENCE`. The chart compares the list with `auth.external`, not with this value.
+
+Do not set these two variables in `extraEnv`. Use `auth.external`.
+
+### Internal auth and projected ServiceAccount tokens
+
+A client projects a ServiceAccount token with the `audience` of its issuer entry,
 reads it from `/var/run/secrets/tokens/...`, and sends it as
-`Authorization: Bearer ...`. OpenTAMS validates it against
-`auth.internal.issuerURL`. See `examples/internal-client.yaml`.
+`Authorization: Bearer ...`. OpenTAMS validates it against the `issuerURL` of the
+entry. See `examples/internal-client.yaml`.
 
-Validation alone is not enough: the token's `sub`
+Validation alone is not enough. The `sub` of the token
 (`system:serviceaccount:<namespace>:<name>`) must also appear verbatim in
-`auth.internal.allowedSubjects`. Any internal-issuer token whose subject is not
-on the allowlist is rejected with **403 Forbidden**. The allowlist is mandatory
-when internal auth is enabled — there is no "allow all internal" mode.
+`allowedSubjects` of the entry. A token with another subject gets **403 Forbidden**.
+There is no "allow all" mode.
 
-> **Limitation — in-cluster issuer unsupported.** The JWKS validator uses the
-> default HTTP client (no cluster CA, no bearer token —
-> `pkg/jwtauth/jwtauth.go`). The in-cluster issuer
-> `https://kubernetes.default.svc` therefore **does not work**. Set
-> `auth.internal.issuerURL` to the cluster's **published** OIDC issuer
-> (EKS/GKE/AKS managed issuer, or any self-hosted issuer with a system-trusted
-> TLS cert and anonymous JWKS). Making the in-cluster issuer work is a code
-> change, out of chart scope.
+> **Limitation: the in-cluster issuer does not work.** The JWKS validator uses the
+> default HTTP client (no cluster CA, no bearer token, `pkg/jwtauth`). The in-cluster
+> issuer `https://kubernetes.default.svc` therefore does not work. Set `issuerURL` to
+> the cluster's **published** OIDC issuer (EKS, GKE, or AKS managed issuer, or a
+> self-hosted issuer with a system-trusted TLS certificate and anonymous JWKS).
+
+### Upgrading from one internal issuer
+
+The chart replaced `auth.internal.enabled`, `auth.internal.issuerURL`,
+`auth.internal.audience`, and `auth.internal.allowedSubjects` with the list
+`auth.internal.issuers`. The chart does not stop on the old keys. They have no effect.
+
+The server also ignores `AUTH_INTERNAL_ISSUER_URL`, `AUTH_INTERNAL_AUDIENCE`, and
+`AUTH_INTERNAL_ALLOWED_SUBJECTS`. It does not warn about them. If you keep only the
+old keys, each internal caller gets 401.
+
+To upgrade, move the old values into one list entry:
+
+```yaml
+auth:
+  internal:
+    issuers:
+      - name: internal            # a new key: choose a DNS label
+        issuerURL: <old issuerURL>
+        audience: <old audience>
+        allowedSubjects: <old allowedSubjects>
+```
 
 ## TLS
 
@@ -202,10 +330,7 @@ kubectl run opentams-migrate-down --rm -it --image=<image> -- migrate down 1
 | `objectStore.backend.product` | `s3` | `STORAGE_BACKEND_PRODUCT` |
 | `auth.external.issuerURL` | `""` | Required in prod |
 | `auth.external.audience` | `""` | Required in prod |
-| `auth.internal.enabled` | `false` | |
-| `auth.internal.issuerURL` | `""` | Must be a published issuer |
-| `auth.internal.audience` | `""` | |
-| `auth.internal.allowedSubjects` | `[]` | Required when internal enabled; allowed `sub` claims |
+| `auth.internal.issuers` | `[]` | List of internal issuers. Each entry has `name`, `issuerURL`, `audience`, and `allowedSubjects` |
 | `secrets.existingSecret` | `""` | **Required** — chart never creates a Secret |
 | `migration.enabled` | `true` | pre-install/upgrade hook Job |
 | `migration.backoffLimit` | `3` | |
@@ -256,8 +381,8 @@ Operator procedures and alerts: [`docs/runbooks/gc.md`](../../../docs/runbooks/g
 
 ## Out of scope / known limitations
 
-- **In-cluster `kubernetes.default.svc` OIDC issuer is unsupported** — internal
-  auth needs a published issuer.
+- **In-cluster `kubernetes.default.svc` OIDC issuer is unsupported.** Internal
+  issuers need a published issuer.
 - **DB rollback** is not automated by Helm rollback — run `migrate down N`.
 - **No bundled Postgres/MinIO** — bring your own managed services.
 - **Secret provisioning is out of scope** — the chart references a mandated

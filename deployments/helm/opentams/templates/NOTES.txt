@@ -32,12 +32,13 @@ Auth:
 {{- else }}
   External (required): issuer {{ .Values.auth.external.issuerURL }}, audience {{ .Values.auth.external.audience }}
 {{- end }}
-{{- if .Values.auth.internal.enabled }}
-  Internal (service-to-service): issuer {{ .Values.auth.internal.issuerURL }}, audience {{ .Values.auth.internal.audience }}
-  NOTE: the issuer must be a PUBLISHED OIDC issuer. The in-cluster
-  kubernetes.default.svc issuer is NOT supported by the current JWKS fetch.
+{{- if .Values.auth.internal.issuers }}
+  Internal (service-to-service) issuers:
+{{- range .Values.auth.internal.issuers }}
+    {{ .name }}: {{ .issuerURL }}
+{{- end }}
 {{- else }}
-  Internal (service-to-service): disabled.
+  Internal (service-to-service): none configured.
 {{- end }}
 
 Secret: this chart references the externally-provisioned Secret "{{ .Values.secrets.existingSecret }}".

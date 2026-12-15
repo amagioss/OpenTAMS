@@ -1,0 +1,11 @@
+{{- if .Values.auth.internal.issuers }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "opentams.fullname" . }}-auth
+  labels:
+    {{- include "opentams.labels" . | nindent 4 }}
+data:
+  issuers.yaml: |
+    {{- dict "internal" .Values.auth.internal.issuers | toYaml | nindent 4 }}
+{{- end }}

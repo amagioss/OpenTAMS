@@ -89,6 +89,36 @@ Container image reference. Tag defaults to .Chart.AppVersion.
 {{- end }}
 
 {{/*
+opentams.validateIssuers — rules across internal issuers that the values schema
+cannot express. Comparisons are exact string comparisons, as in the application.
+*/}}
+{{- define "opentams.validateIssuers" -}}
+{{- $names := dict -}}
+{{- $urls := dict -}}
+{{- range $i, $e := .Values.auth.internal.issuers -}}
+  {{- $p := printf "auth.internal.issuers[%d]" $i -}}
+  {{- if hasKey $names $e.name -}}
+    {{- fail (printf "%s: name %q duplicates issuers[%v]" $p $e.name (get $names $e.name)) -}}
+  {{- end -}}
+  {{- $_ := set $names $e.name $i -}}
+  {{- if eq $e.name "external" -}}
+    {{- fail (printf "%s: name \"external\" is reserved for the external issuer" $p) -}}
+  {{- end -}}
+  {{- $u := urlParse $e.issuerURL -}}
+  {{- if or (not (has $u.scheme (list "http" "https"))) (eq $u.host "") (contains "?" $e.issuerURL) (contains "#" $e.issuerURL) -}}
+    {{- fail (printf "%s: issuerURL must be an absolute http or https URL with no query or fragment, got %q" $p $e.issuerURL) -}}
+  {{- end -}}
+  {{- if hasKey $urls $e.issuerURL -}}
+    {{- fail (printf "%s: issuerURL duplicates issuers[%v]" $p (get $urls $e.issuerURL)) -}}
+  {{- end -}}
+  {{- $_ := set $urls $e.issuerURL $i -}}
+  {{- if and $.Values.auth.external.issuerURL (eq $e.issuerURL $.Values.auth.external.issuerURL) (eq $e.audience $.Values.auth.external.audience) -}}
+    {{- fail (printf "%s: issuerURL and audience must not equal auth.external.issuerURL and auth.external.audience" $p) -}}
+  {{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 opentams.validate — cross-field validation that JSON Schema can't express.
 Fails the render with a clear message when constraints are violated.
 */}}
@@ -116,14 +146,7 @@ Fails the render with a clear message when constraints are violated.
   {{- fail "auth.external.audience is required when app.env != development." -}}
   {{- end -}}
 {{- end -}}
-{{- if .Values.auth.internal.enabled -}}
-  {{- if or (not .Values.auth.internal.issuerURL) (not .Values.auth.internal.audience) -}}
-  {{- fail "auth.internal requires BOTH issuerURL and audience when enabled (both-or-neither)." -}}
-  {{- end -}}
-  {{- if not .Values.auth.internal.allowedSubjects -}}
-  {{- fail "auth.internal.allowedSubjects is required when internal auth is enabled (fails closed; list the permitted ServiceAccount subjects)." -}}
-  {{- end -}}
-{{- end -}}
+{{- include "opentams.validateIssuers" . -}}
 {{- if .Values.server.tls.enabled -}}
   {{- if not .Values.server.tls.existingSecret -}}
   {{- fail "server.tls.existingSecret is required when server.tls.enabled." -}}
@@ -165,11 +188,6 @@ Single source of truth shared by the Deployment and the migrate Job (no drift).
     "AUTH_EXTERNAL_AUDIENCE"           .Values.auth.external.audience
 -}}
 {{- /* 1a. Conditional knobs — only when enabled. */ -}}
-{{- if .Values.auth.internal.enabled -}}
-  {{- $_ := set $cfg "AUTH_INTERNAL_ISSUER_URL" .Values.auth.internal.issuerURL -}}
-  {{- $_ := set $cfg "AUTH_INTERNAL_AUDIENCE"   .Values.auth.internal.audience -}}
-  {{- $_ := set $cfg "AUTH_INTERNAL_ALLOWED_SUBJECTS" (join "," .Values.auth.internal.allowedSubjects) -}}
-{{- end -}}
 {{- if .Values.server.tls.enabled -}}
   {{- $_ := set $cfg "SERVER_TLS_CERT_FILE" .Values.server.tls.certPath -}}
   {{- $_ := set $cfg "SERVER_TLS_KEY_FILE"  .Values.server.tls.keyPath -}}

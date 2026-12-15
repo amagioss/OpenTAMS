@@ -62,14 +62,16 @@ auth:
   external:               # required when app.env != development
     issuerURL: ""         # AUTH_EXTERNAL_ISSUER_URL
     audience: ""          # AUTH_EXTERNAL_AUDIENCE
-  internal:               # disabled by default; both-or-neither
-    enabled: false
-    issuerURL: ""         # AUTH_INTERNAL_ISSUER_URL (must be a PUBLISHED issuer; see README)
-    audience: ""          # AUTH_INTERNAL_AUDIENCE
-    # Allowlist of exact "sub" claims permitted on internal-issuer tokens, e.g.
-    # Kubernetes ServiceAccount subjects. REQUIRED when internal auth is enabled
-    # (fails closed). AUTH_INTERNAL_ALLOWED_SUBJECTS (joined comma-separated).
-    allowedSubjects: []   # e.g. ["system:serviceaccount:opentams:loader"]
+  internal:
+    # Internal (service-to-service) issuers. An empty list turns internal
+    # authentication off. Each issuerURL must be a published OIDC issuer that
+    # the serve pods can reach.
+    issuers: []
+    # - name: cluster-a
+    #   issuerURL: https://oidc.cluster-a.example.com
+    #   audience: opentams
+    #   allowedSubjects:
+    #     - system:serviceaccount:media:loader
 
 # -- Secrets strategy: the chart NEVER creates a Secret.
 # Provision it via IaC / ESO / Vault / SealedSecrets BEFORE installing.
