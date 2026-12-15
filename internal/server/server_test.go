@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,6 +25,7 @@ import (
 	"github.com/amagioss/opentams/internal/config"
 	"github.com/amagioss/opentams/internal/httpx/health"
 	"github.com/amagioss/opentams/internal/server"
+	"github.com/amagioss/opentams/pkg/jwtauth/jwtauthtest"
 )
 
 func init() { gin.SetMode(gin.TestMode) }
@@ -691,3 +693,89 @@ var _ api.StrictServerInterface = (*fakeSSI)(nil)
 // sanity compile-check for the ErrInvalidTLSConfig formatting — keeps the
 // linter happy by referencing the fmt package in a test-only context.
 var _ = fmt.Sprintf
+
+// ---------- TC-MIA-138 / TC-MIA-160 : multi-issuer auth --------------------
+
+// TC-MIA-138: the server works with and without auth metrics.
+func Test_TC_MIA_138_ServerWithAndWithoutAuthMetrics(t *testing.T) {
+	t.Run("nil metrics", func(t *testing.T) {
+		s := mustNew(t, baseDeps(t))
+
+		rec := serve(t, s, http.MethodGet, "/tams/v1/flows", nil)
+
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("want 401, got %d", rec.Code)
+		}
+	})
+	t.Run("real metrics", func(t *testing.T) {
+		d := baseDeps(t)
+		reg := prometheus.NewRegistry()
+		m, err := auth.NewMetrics(reg)
+		if err != nil {
+			t.Fatalf("NewMetrics: %v", err)
+		}
+		d.AuthMetrics = m
+		s := mustNew(t, d)
+
+		rec := serve(t, s, http.MethodGet, "/tams/v1/flows", nil)
+
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("want 401, got %d", rec.Code)
+		}
+		families, err := reg.Gather()
+		if err != nil {
+			t.Fatalf("gather: %v", err)
+		}
+		var got float64
+		for _, f := range families {
+			if f.GetName() != "auth_requests_total" {
+				continue
+			}
+			for _, metric := range f.GetMetric() {
+				got += metric.GetCounter().GetValue()
+			}
+		}
+		if got != 1 {
+			t.Fatalf("auth_requests_total: want 1, got %v", got)
+		}
+	})
+}
+
+type okProbe struct{}
+
+func (okProbe) Ping(context.Context) error        { return nil }
+func (okProbe) HealthCheck(context.Context) error { return nil }
+
+// TC-MIA-160: readiness does not depend on the IdPs.
+func Test_TC_MIA_160_ReadinessIgnoresStoppedIdP(t *testing.T) {
+	client := &http.Client{}
+	idp := jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
+	issuerURL, err := url.Parse(idp.IssuerURL())
+	if err != nil {
+		t.Fatalf("parse issuer URL: %v", err)
+	}
+	provider, err := auth.NewJWTProvider(auth.Config{
+		ExternalIssuerURL: issuerURL,
+		ExternalAudience:  "opentams-ext",
+		CacheTTL:          15 * time.Minute,
+		HTTPClient:        client,
+	})
+	if err != nil {
+		t.Fatalf("NewJWTProvider: %v", err)
+	}
+	idp.Close()
+	checker, err := health.New(health.Options{DB: okProbe{}, Object: okProbe{}})
+	if err != nil {
+		t.Fatalf("health.New: %v", err)
+	}
+	d := baseDeps(t)
+	d.AuthProvider = provider
+	d.Checker = checker
+	s := mustNew(t, d)
+
+	for _, path := range []string{"/readyz", "/healthz"} {
+		if rec := serve(t, s, http.MethodGet, path, nil); rec.Code != http.StatusOK {
+			t.Errorf("%s: want 200, got %d", path, rec.Code)
+		}
+	}
+}

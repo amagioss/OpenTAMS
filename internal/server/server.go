@@ -81,13 +81,14 @@ var ServeTLSFn = func(srv *http.Server, lis net.Listener, cert, key string) erro
 }
 
 // Deps is the fully-constructed dependency bundle passed to New. Every
-// pointer/interface field is REQUIRED.
+// pointer/interface field is REQUIRED except AuthMetrics.
 type Deps struct {
 	Config                *config.Config
 	Logger                *zap.Logger
 	Handlers              api.StrictServerInterface
 	Checker               health.Checker
 	AuthProvider          auth.Provider
+	AuthMetrics           *auth.Metrics // optional; nil records no authentication counter
 	Gatherer              prometheus.Gatherer
 	HTTPMetricsRegisterer prometheus.Registerer
 }
@@ -185,7 +186,7 @@ func New(d Deps) (*Server, error) {
 	// unauthenticated callers get 401 not 400) and BEFORE the strict
 	// handlers — the strict handler stack assumes a spec-valid request.
 	authed := engine.Group("")
-	authed.Use(middleware.Auth(d.AuthProvider))
+	authed.Use(middleware.Auth(d.AuthProvider, d.AuthMetrics))
 	authed.Use(validatorMW)
 	// oapi-codegen v2.7.x made the strict handler's error paths
 	// configurable and defaults them to writing `{"msg": ...}` with a

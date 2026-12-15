@@ -4,42 +4,73 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
 	"github.com/amagioss/opentams/internal/apperror"
 	"github.com/amagioss/opentams/internal/auth"
+	"github.com/amagioss/opentams/pkg/httplog"
 	"github.com/amagioss/opentams/pkg/httprecovery"
 	"github.com/amagioss/opentams/pkg/requestid/ginadapter"
 )
 
 const authSubjectKey = "github.com/amagioss/opentams/internal/httpx/middleware:subject"
 
-// Auth returns a gin middleware that requires a Bearer token on
-// every request. The token is verified via the supplied auth.Provider
-// and the resulting principal's Subject is stored on the gin context
-// (retrievable via AuthSubject). On any failure the middleware emits
-// an apperror.ErrUnauthorized for ErrorHandler to format and aborts
-// the chain.
-func Auth(provider auth.Provider) gin.HandlerFunc {
+// Auth returns a gin middleware that requires a Bearer token on every
+// request. The token is verified via the supplied auth.Provider and the
+// resulting principal's Subject is stored on the gin context (retrievable
+// via AuthSubject). On failure the middleware puts the AppError of the
+// provider's *auth.Failure on the gin context for ErrorHandler to format
+// and aborts the chain. m may be nil. Each request is counted once in m and
+// adds the auth_* fields to the request log.
+func Auth(provider auth.Provider, m *auth.Metrics) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		header := c.GetHeader("Authorization")
 		token, ok := strings.CutPrefix(header, "Bearer ")
 		if !ok || token == "" {
-			_ = c.Error(apperror.New(apperror.ErrUnauthorized, "missing or malformed Authorization header"))
-			c.Abort()
+			reject(c, m, &auth.Failure{
+				Outcome: auth.OutcomeMissingToken,
+				AppErr:  apperror.New(apperror.ErrUnauthorized, "missing or malformed Authorization header"),
+			})
 			return
 		}
 		principal, err := provider.Authenticate(c.Request.Context(), token)
 		if err != nil {
-			_ = c.Error(apperror.New(apperror.ErrUnauthorized, "authentication failed"))
-			c.Abort()
+			var f *auth.Failure
+			if !errors.As(err, &f) {
+				f = &auth.Failure{
+					Outcome: auth.OutcomeInvalid,
+					AppErr:  apperror.New(apperror.ErrUnauthorized, "token is not valid"),
+				}
+			}
+			reject(c, m, f)
 			return
 		}
+		m.Observe(principal.IssuerName, auth.OutcomeOK)
+		httplog.AddFields(c.Request.Context(),
+			zap.String("auth_subject", principal.Subject),
+			zap.String("auth_issuer", principal.IssuerName),
+		)
 		c.Set(authSubjectKey, principal.Subject)
 		c.Next()
 	}
+}
+
+func reject(c *gin.Context, m *auth.Metrics, f *auth.Failure) {
+	m.Observe(f.Issuer, f.Outcome)
+	fields := []zap.Field{zap.String("auth_failure", string(f.Outcome))}
+	if f.Outcome == auth.OutcomeNotAllowed {
+		fields = append(fields, zap.String("auth_subject", f.Subject), zap.String("auth_issuer", f.Issuer))
+	}
+	httplog.AddFields(c.Request.Context(), fields...)
+	if f.Outcome == auth.OutcomeKeysUnavailable {
+		c.Header("Retry-After", strconv.Itoa(int(f.RetryAfter.Seconds())))
+	}
+	_ = c.Error(f.AppErr)
+	c.Abort()
 }
 
 // AuthSubject returns the authenticated subject ID stored on the gin

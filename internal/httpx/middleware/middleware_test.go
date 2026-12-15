@@ -33,7 +33,7 @@ func (m *mockProvider) Authenticate(ctx context.Context, token string) (*auth.Pr
 func authRouter(provider auth.Provider) *gin.Engine {
 	r := gin.New()
 	r.Use(middleware.ErrorHandler())
-	r.Use(middleware.Auth(provider))
+	r.Use(middleware.Auth(provider, nil))
 	r.GET("/", func(c *gin.Context) { c.Status(http.StatusOK) })
 	return r
 }
@@ -67,7 +67,7 @@ func TestAuth_ValidToken(t *testing.T) {
 		},
 	}
 	r := gin.New()
-	r.Use(middleware.Auth(provider))
+	r.Use(middleware.Auth(provider, nil))
 	r.GET("/", func(c *gin.Context) {
 		capturedSubject = middleware.AuthSubject(c)
 		c.Status(http.StatusOK)
@@ -121,7 +121,7 @@ func TestAuth_AbortsOnFailure(t *testing.T) {
 	var handlerRan bool
 	r := gin.New()
 	r.Use(middleware.ErrorHandler())
-	r.Use(middleware.Auth(&mockProvider{}))
+	r.Use(middleware.Auth(&mockProvider{}, nil))
 	r.GET("/", func(c *gin.Context) {
 		handlerRan = true
 		c.Status(http.StatusOK)
