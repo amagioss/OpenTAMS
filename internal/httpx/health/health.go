@@ -2,8 +2,7 @@
 // aggregator for OpenTAMS. It is consumed by the HTTP handlers for the three
 // spec endpoints /healthz, /readyz, /health/details (M13a) and has no
 // dependency on the HTTP stack itself — it only depends on narrow, structural
-// probe interfaces satisfied by the metastore, objectstore, and jwtauth
-// packages.
+// probe interfaces satisfied by the metastore and objectstore packages.
 //
 // Design: see docs/design/internal-httpx-health/.
 package health
@@ -51,13 +50,6 @@ type ObjectStoreProbe interface {
 	HealthCheck(ctx context.Context) error
 }
 
-// JWKSProbe is the narrow subset of jwtauth used by the health package. It is
-// satisfied by *jwtauth.Validator (cached JWKS probe). Optional — leave
-// Options.JWKS nil when running with the DevProvider.
-type JWKSProbe interface {
-	Check(ctx context.Context) error
-}
-
 // Options configures the Checker. Zero-valued timeouts are replaced with the
 // package defaults (ReadyTimeout=500ms, DetailsTimeout=2s).
 type Options struct {
@@ -67,7 +59,6 @@ type Options struct {
 
 	DB     DBProbe          // required
 	Object ObjectStoreProbe // required
-	JWKS   JWKSProbe        // optional (BR-HLTH-09)
 }
 
 // Details is the full response payload for GET /health/details.
@@ -97,8 +88,7 @@ const (
 )
 
 // New constructs a Checker. It returns ErrMissingDBProbe or
-// ErrMissingObjectStoreProbe when a required dependency is nil. JWKS is
-// optional and not validated here.
+// ErrMissingObjectStoreProbe when a required dependency is nil.
 func New(opts Options) (Checker, error) {
 	if opts.DB == nil {
 		return nil, ErrMissingDBProbe
@@ -119,8 +109,7 @@ type checker struct {
 	opts Options
 }
 
-// Ready runs DB + Object probes concurrently under ReadyTimeout. JWKS is
-// intentionally NOT consulted (BR-HLTH-02).
+// Ready runs DB + Object probes concurrently under ReadyTimeout (BR-HLTH-02).
 func (c *checker) Ready(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, c.opts.ReadyTimeout)
 	defer cancel()
@@ -158,9 +147,6 @@ func (c *checker) Details(ctx context.Context) Details {
 
 	run("metastore", c.opts.DB.Ping)
 	run("objectstore", c.opts.Object.HealthCheck)
-	if c.opts.JWKS != nil {
-		run("jwtauth", c.opts.JWKS.Check)
-	}
 	wg.Wait()
 
 	return Details{

@@ -3,8 +3,9 @@ package health_test
 import (
 	"context"
 	"errors"
+	"reflect"
+	"sort"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,12 +25,6 @@ type fakeObjectProbe struct {
 }
 
 func (f *fakeObjectProbe) HealthCheck(ctx context.Context) error { return f.healthCheck(ctx) }
-
-type fakeJWKSProbe struct {
-	check func(ctx context.Context) error
-}
-
-func (f *fakeJWKSProbe) Check(ctx context.Context) error { return f.check(ctx) }
 
 // ---------- probe-function helpers ----------
 
@@ -65,7 +60,6 @@ func baseOpts() health.Options {
 		DetailsTimeout: 500 * time.Millisecond,
 		DB:             &fakeDBProbe{ping: okProbe()},
 		Object:         &fakeObjectProbe{healthCheck: okProbe()},
-		JWKS:           &fakeJWKSProbe{check: okProbe()},
 	}
 }
 
@@ -102,22 +96,6 @@ func TestNew_NilObjectStoreReturnsSentinelError(t *testing.T) {
 	}
 	if c != nil {
 		t.Fatal("expected nil Checker on construction error")
-	}
-}
-
-// TC-HLTH-03 — JWKS is optional (BR-HLTH-09).
-func TestNew_NilJWKSIsAllowed(t *testing.T) {
-	opts := baseOpts()
-	opts.JWKS = nil
-	c, err := health.New(opts)
-	if err != nil {
-		t.Fatalf("unexpected error with nil JWKS: %v", err)
-	}
-	if c == nil {
-		t.Fatal("expected non-nil Checker when only JWKS is nil")
-	}
-	if !c.Ready(context.Background()) {
-		t.Error("expected Ready=true when both required probes are healthy")
 	}
 }
 
@@ -186,23 +164,6 @@ func TestReady_ObjectStoreFailureReturnsFalse(t *testing.T) {
 	c, _ := health.New(opts)
 	if c.Ready(context.Background()) {
 		t.Error("expected Ready=false when Object probe fails")
-	}
-}
-
-// TC-HLTH-08 — JWKS not consulted by Ready (BR-HLTH-02).
-func TestReady_DoesNotInvokeJWKSProbe(t *testing.T) {
-	var jwksCalled atomic.Bool
-	opts := baseOpts()
-	opts.JWKS = &fakeJWKSProbe{check: func(context.Context) error {
-		jwksCalled.Store(true)
-		return nil
-	}}
-	c, _ := health.New(opts)
-	if !c.Ready(context.Background()) {
-		t.Error("expected Ready=true")
-	}
-	if jwksCalled.Load() {
-		t.Error("Ready must not invoke JWKS probe (BR-HLTH-02)")
 	}
 }
 
@@ -298,7 +259,7 @@ func TestDetails_AllHealthyComponents(t *testing.T) {
 	if d.Status != health.StatusHealthy {
 		t.Errorf("want overall=%q, got %q", health.StatusHealthy, d.Status)
 	}
-	for _, k := range []string{"metastore", "objectstore", "jwtauth"} {
+	for _, k := range []string{"metastore", "objectstore"} {
 		cs, ok := d.Components[k]
 		if !ok {
 			t.Errorf("missing component %q", k)
@@ -308,26 +269,29 @@ func TestDetails_AllHealthyComponents(t *testing.T) {
 			t.Errorf("component %q: want healthy, got %q", k, cs.Status)
 		}
 	}
-	if len(d.Components) != 3 {
-		t.Errorf("want 3 components, got %d: %v", len(d.Components), d.Components)
+	if len(d.Components) != 2 {
+		t.Errorf("want 2 components, got %d: %v", len(d.Components), d.Components)
+	}
+	if _, ok := d.Components["jwtauth"]; ok {
+		t.Error("jwtauth component must be absent (BR-MIA-88)")
 	}
 }
 
-// TC-HLTH-13 — JWKS absent when opts.JWKS == nil (BR-HLTH-09).
-func TestDetails_OmitsJWKSWhenNil(t *testing.T) {
-	opts := baseOpts()
-	opts.JWKS = nil
-	c, _ := health.New(opts)
+// TC-MIA-161: /health/details has two components and Options has no JWKS field.
+func Test_TC_MIA_161_DetailsHasTwoComponents(t *testing.T) {
+	c, _ := health.New(baseOpts())
 	d := c.Details(context.Background())
 
-	if _, ok := d.Components["jwtauth"]; ok {
-		t.Error("expected jwtauth component to be omitted when JWKS is nil")
+	keys := make([]string, 0, len(d.Components))
+	for k := range d.Components {
+		keys = append(keys, k)
 	}
-	if len(d.Components) != 2 {
-		t.Errorf("want 2 components (metastore, objectstore), got %d", len(d.Components))
+	sort.Strings(keys)
+	if !reflect.DeepEqual(keys, []string{"metastore", "objectstore"}) {
+		t.Errorf("components = %v, want [metastore objectstore]", keys)
 	}
-	if d.Status != health.StatusHealthy {
-		t.Errorf("want overall=healthy, got %q", d.Status)
+	if _, ok := reflect.TypeOf(health.Options{}).FieldByName("JWKS"); ok {
+		t.Error("health.Options must have no JWKS field (BR-MIA-88)")
 	}
 }
 
