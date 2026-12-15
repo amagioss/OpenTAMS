@@ -638,7 +638,7 @@ After `go mod tidy`, `go.mod` must not contain `github.com/auth0/go-jwt-middlewa
 |---|---|
 | `values.yaml:60-72` | Replace `auth.internal` with the block of interface specification section 3. |
 | `values.schema.json:84-105` | The schema of BR-MIA-83. |
-| `templates/_helpers.tpl:119-126` | Remove the `fail` checks for `auth.internal` (BR-MIA-84). Keep the `auth.external` checks. |
+| `templates/_helpers.tpl:119-126` | Remove the `fail` checks for `auth.internal`. Keep the `auth.external` checks. Add the helper `opentams.validateIssuers` (section 10.3) and call it from `opentams.validate` (BR-MIA-84). |
 | `templates/_helpers.tpl:167-172` | Remove the `if .Values.auth.internal.enabled` block with the `AUTH_INTERNAL_*` entries from `opentams.env`. Keep the `AUTH_EXTERNAL_*` entries at `:164-165`. Do not add `AUTH_ISSUERS_FILE` to this helper: `gc-deployment.yaml` and `migrate-job.yaml` use it too. |
 | `templates/auth-configmap.yaml` | New (section 10.1). |
 | `templates/deployment.yaml` | Env, volume, mount, and annotation (section 10.2). |
@@ -708,6 +708,38 @@ Volume, before `extraVolumes`:
             name: {{ include "opentams.fullname" . }}-auth
         {{- end }}
 ```
+
+### 10.3 `opentams.validateIssuers` (`templates/_helpers.tpl`)
+
+```
+{{- define "opentams.validateIssuers" -}}
+{{- $names := dict -}}
+{{- $urls := dict -}}
+{{- range $i, $e := .Values.auth.internal.issuers -}}
+  {{- $p := printf "auth.internal.issuers[%d]" $i -}}
+  {{- if hasKey $names $e.name -}}
+    {{- fail (printf "%s: name %q duplicates issuers[%v]" $p $e.name (get $names $e.name)) -}}
+  {{- end -}}
+  {{- $_ := set $names $e.name $i -}}
+  {{- if eq $e.name "external" -}}
+    {{- fail (printf "%s: name \"external\" is reserved for the external issuer" $p) -}}
+  {{- end -}}
+  {{- $u := urlParse $e.issuerURL -}}
+  {{- if or (not (has $u.scheme (list "http" "https"))) (eq $u.host "") (contains "?" $e.issuerURL) (contains "#" $e.issuerURL) -}}
+    {{- fail (printf "%s: issuerURL must be an absolute http or https URL with no query or fragment, got %q" $p $e.issuerURL) -}}
+  {{- end -}}
+  {{- if hasKey $urls $e.issuerURL -}}
+    {{- fail (printf "%s: issuerURL duplicates issuers[%v]" $p (get $urls $e.issuerURL)) -}}
+  {{- end -}}
+  {{- $_ := set $urls $e.issuerURL $i -}}
+  {{- if and $.Values.auth.external.issuerURL (eq $e.issuerURL $.Values.auth.external.issuerURL) (eq $e.audience $.Values.auth.external.audience) -}}
+    {{- fail (printf "%s: issuerURL and audience must not equal auth.external.issuerURL and auth.external.audience" $p) -}}
+  {{- end -}}
+{{- end -}}
+{{- end -}}
+```
+
+Keep the exact texts of interface specification section 3.1. `dict` keys and `eq` compare strings exactly.
 
 ## 11. API description
 

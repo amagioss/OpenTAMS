@@ -498,8 +498,29 @@ If `auth.internal.issuers` is not empty, `templates/deployment.yaml` (the `serve
 
 The schema does not add `additionalProperties: false` to `auth.internal`. Thus old keys such as `auth.internal.enabled` do not stop the render (BR-MIA-07).
 
-### BR-MIA-84: The templates have no `fail` check for internal authentication
-Remove the `fail` checks for `auth.internal` from `opentams.validate` (`templates/_helpers.tpl`). The schema (BR-MIA-83) and the application (BR-MIA-04) examine the values.
+The schema examines each field alone. The templates examine the rules across entries and the issuer URL (BR-MIA-84).
+
+### BR-MIA-84: The templates refuse the rules that the schema cannot express
+Remove the current `fail` checks for `auth.internal` from `opentams.validate` (`templates/_helpers.tpl:119-126`). Add a helper `opentams.validateIssuers`, called from `opentams.validate`. For each entry of `auth.internal.issuers`, it fails the render with the text of the interface specification, section 3.1, at the first of these checks that the entry does not pass. The checks run in this order:
+
+1. Its `name` is equal to the `name` of an earlier entry.
+2. Its `name` is `external` (BR-MIA-24).
+3. Its `issuerURL` does not parse with Sprig `urlParse`, its scheme is not `http` or `https`, its host is empty, or the text contains `?` or `#` (BR-MIA-04 rule 4).
+4. Its `issuerURL` is equal to the `issuerURL` of an earlier entry.
+5. `auth.external.issuerURL` is not empty, and the entry has the same `issuerURL` and the same `audience` as `auth.external` (BR-MIA-04 rule 8).
+
+All comparisons are exact string comparisons, as in the application. `urlParse` calls the Go `url.Parse` (Sprig v3.3.0 `url.go:22-27`), the parser of the application. If it fails, it panics, and the render stops with its error.
+
+`opentams.validate` runs for each render (`deployment.yaml:1`, `migrate-job.yaml:2`). Thus a failed check stops `helm install` and `helm upgrade` before Helm changes an object.
+
+The application keeps all its checks (BR-MIA-04, BR-MIA-24). Two cases pass the chart and still stop the server at startup:
+
+- An `issuerURL` that Go changes when it parses it (BR-MIA-04 rule 4, last part), for example a space or a non-ASCII character in the path. The template cannot repeat this check: Sprig `urlJoin` drops the raw path, so the template refuses URLs that the application accepts.
+- An `extraEnv` entry that sets `AUTH_EXTERNAL_ISSUER_URL` or `AUTH_EXTERNAL_AUDIENCE`. `extraEnv` comes after the variables of the chart (`_helpers.tpl:202-204`). Check 5 compares with `auth.external`, not with this value.
+
+The chart README documents both cases.
+
+*Decision: check at render time. Rationale: the ConfigMap is shared. If a bad list gets to the ConfigMap, new pods stop at startup, and each old pod that restarts during the rollout reads the same file and stops too. A check at render time stops the upgrade before the ConfigMap changes. Rejected: a ConfigMap name with a hash of its content and `helm.sh/resource-policy: keep` (old ConfigMaps collect and need a cleanup, for a rare case). Rejected: no template check (the application finds the error only after the ConfigMap changed). Rejected: a `fail` check on `extraEnv` names (an override of a value that the chart sets is rare and deliberate, so the chart README documents it).*
 
 ### BR-MIA-85: The notes, the example, and the CI values use the list
 `templates/NOTES.txt` shows the name and the `issuerURL` of each internal issuer. `examples/internal-client.yaml`, `ci/full-values.yaml`, and the chart `README.md` use `auth.internal.issuers`.

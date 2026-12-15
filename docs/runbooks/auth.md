@@ -71,6 +71,7 @@ The `issuer` label and the `auth_issuer` log field hold the configured name: `ex
 4. An error of the form `AUTH_ISSUERS_FILE: internal[<i>] (<name>): <key>: …` names the entry and the key. Correct the values and upgrade the release.
 5. An error `AUTH_JWKS_TTL: must be between 30s and 1h` names the value. Set a value in that range.
 6. An error `jwtauth: duplicate issuer name "external"` means that an internal entry has the name `external`. Rename it.
+7. The chart refuses most bad lists at `helm upgrade` (BR-MIA-84). Two cases pass the chart and stop the server: an `issuerURL` that Go changes when it parses it (for example, a space in the path), and an `extraEnv` entry that sets `AUTH_EXTERNAL_ISSUER_URL` or `AUTH_EXTERNAL_AUDIENCE`. Examine the values for these two cases.
 
 **Recovery verification.** The pods are ready. The log has `internal issuers loaded` with the expected `count`.
 

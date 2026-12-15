@@ -793,9 +793,21 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 - Then: `helm lint` passes. The render has no `AUTH_INTERNAL_*` env and no ConfigMap `-auth`.
 - Rules: BR-MIA-07, BR-MIA-83.
 
-**TC-MIA-178: No template `fail` for internal authentication.** Helm.
-- Given: two issuers, `auth.internal.enabled` not set.
-- Then: the render succeeds. `templates/_helpers.tpl` contains no text `auth.internal.enabled` (file read in the test).
+**TC-MIA-178: The templates refuse the rules across entries.** Helm (`lint` and `render`). Each row sets `auth.external.issuerURL=https://e.example.com` and `auth.external.audience=ext`. Rows:
+
+| Issuers | Result |
+|---|---|
+| `a` and `a` (same name, different URLs) | `auth.internal.issuers[1]: name "a" duplicates issuers[0]` |
+| `a` and `b` with the same `issuerURL` | `auth.internal.issuers[1]: issuerURL duplicates issuers[0]` |
+| name `external` | `auth.internal.issuers[0]: name "external" is reserved for the external issuer` |
+| `issuerURL=https://e.example.com`, `audience=ext` | `auth.internal.issuers[0]: issuerURL and audience must not equal auth.external.issuerURL and auth.external.audience` |
+| `issuerURL` = `ftp://x`, `https://`, `/path`, `https://x/y?a=1`, `https://x/y?`, `https://x/y#f` | `auth.internal.issuers[0]: issuerURL must be an absolute http or https URL with no query or fragment, got "<value>"` |
+| `issuerURL` = `://x`, `https://a b` | an error that contains `unable to parse url:` |
+| Control: `issuerURL=https://e.example.com`, `audience=other` | success |
+| Control: `https://a.example.com` and `https://a.example.com/` | success (exact comparison) |
+| Control: `app.env=development`, `auth.external.issuerURL=""`, `auth.external.audience=""`, one entry with `issuerURL=https://e.example.com` and `audience=ext` | success (the rule-8 check applies only when `auth.external.issuerURL` is set) |
+
+- Also: with two valid issuers, `templates/_helpers.tpl` contains no text `auth.internal.enabled` (file read in the test).
 - Rules: BR-MIA-84.
 
 **TC-MIA-179: Notes, example, and CI values.** Helm.
@@ -803,6 +815,12 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 - `helm lint` passes with `--values ci/full-values.yaml`, and `ci/full-values.yaml` has two internal issuers. The `lint` helper of F9 adds only `--set` arguments today (`chart_test.go:73-85`). Add a helper `lintValues(t, valuesFile, setArgs...)` that adds `--values <valuesFile>` after the default values.
 - `examples/internal-client.yaml` is a Kubernetes manifest, not a values file (its first line says "NOT rendered by Helm"), so `helm lint` cannot examine it. The test reads the file as text: its comment block contains `auth.internal.issuers` and does not contain `auth.internal.enabled`.
 - Rules: BR-MIA-85.
+
+**TC-MIA-180: The chart and the application agree.** Helm (`chart_test.go` imports `internal/config` and `pkg/jwtauth`, as TC-MIA-172 does). Table of issuer lists, each with an external issuer `https://e.example.com` and audience `ext`:
+- For each row of TC-MIA-178 that the chart refuses: the application refuses it too. Write the list as an issuers file and call `config.Load(config.ProcessServe)` with `AUTH_ISSUERS_FILE`, `AUTH_EXTERNAL_ISSUER_URL`, and `AUTH_EXTERNAL_AUDIENCE`. For the name `external`, `config.Load` succeeds, and `jwtauth.New` with the external issuer and the entries gives `duplicate issuer name "external"` (BR-MIA-24).
+- For each control row of TC-MIA-178: both accept it.
+- Known gap, asserted so that a change is visible: `issuerURL=https://x/a b` passes the chart, and `config.Load` refuses it (BR-MIA-04 rule 4). The test name says "known gap".
+- Rules: BR-MIA-04, BR-MIA-24, BR-MIA-83, BR-MIA-84. NFR-MIA-U3.
 
 ## 10. Performance (`internal/auth`, `pkg/jwtauth`)
 
@@ -940,8 +958,8 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 | BR-MIA-80 | 170 |
 | BR-MIA-81 | 170, 171, 172 |
 | BR-MIA-82 | 170, 173, 174, 175 |
-| BR-MIA-83 | 176, 177 |
-| BR-MIA-84 | 178 |
+| BR-MIA-83 | 176, 177, 180 |
+| BR-MIA-84 | 178, 180 |
 | BR-MIA-85 | 179 |
 | BR-MIA-88 | 161 |
 | BR-MIA-90 | 200, 201 |

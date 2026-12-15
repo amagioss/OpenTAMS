@@ -75,7 +75,7 @@ Surfaces: environment variables and the issuers file, Helm values, HTTP error re
 |---|---|---|---|
 | NFR-MIA-U1 | Each error about the issuers file starts with `AUTH_ISSUERS_FILE: `, names the entry by index and name, and keeps the line number of a YAML error. All rule errors appear together. | BR-MIA-05 | 003–017 |
 | NFR-MIA-U2 | The server logs the loaded issuers (name and URL) at startup. | BR-MIA-06 | 032 |
-| NFR-MIA-U3 | `helm lint` and `helm install` refuse a bad issuer entry, with the values schema. | BR-MIA-83 | 176 |
+| NFR-MIA-U3 | `helm lint`, `helm install`, and `helm upgrade` refuse a bad issuer entry, with the values schema and the template checks, before Helm changes an object. | BR-MIA-83, -84 | 176, 178, 180 |
 | NFR-MIA-U4 | Each failure has a distinct problem type and a detail that the caller can act on. The 403 detail names the verified subject and the issuer URL. | BR-MIA-25, -61, -63 | 112, 117, 131, 134 |
 | NFR-MIA-U5 | The operator documents give the file format, the exact-match rule for `iss` with a command to decode it, a cross-cluster checklist, the IdP grant caveat, the meaning of the TTL, and the client behaviour on 503. The release notes give the ten items of interface specification section 9. | — | 204, 206 |
 | NFR-MIA-U6 | `pkg/jwtauth` has package documentation and a runnable example. | BR-MIA-37 | 104 |
