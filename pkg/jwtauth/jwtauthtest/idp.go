@@ -19,12 +19,15 @@ import (
 	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"github.com/lestrrat-go/jwx/v3/jwk"
@@ -391,9 +394,15 @@ func (p *IdP) serveJWKS(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(fail)
 		return
 	}
-	if _, err := w.Write(body); err != nil {
+	if _, err := w.Write(body); err != nil && !peerClosed(err) {
 		p.t.Errorf("jwtauthtest: write JWKS: %v", err)
 	}
+}
+
+// peerClosed reports a write error caused by a client that stopped reading,
+// for example after the body limit of the validator.
+func peerClosed(err error) bool {
+	return errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, net.ErrClosed)
 }
 
 func newSigner(t testing.TB, alg string) crypto.Signer {
