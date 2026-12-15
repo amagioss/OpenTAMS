@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 
@@ -172,12 +173,23 @@ func newAPIServer(cfg *config.Config, log *zap.Logger, reg *metrics.Registry, po
 		return nil, nil, fmt.Errorf("health: %w", err)
 	}
 
-	authProvider, err := buildAuth(cfg)
+	authProvider, err := buildAuth(cfg, log, reg.NamespacedRegisterer())
 	if err != nil {
 		log.Error("failed to initialize auth provider", zap.Error(err),
 			zap.Bool("retry_safe", false),
 			zap.String("check", "AUTH_* variables"))
 		return nil, nil, fmt.Errorf("auth: %w", err)
+	}
+	if pf, ok := authProvider.(interface{ Prefetch(context.Context) }); ok {
+		pf.Prefetch(context.Background())
+	}
+
+	authMetrics, err := auth.NewMetrics(reg.NamespacedRegisterer())
+	if err != nil {
+		log.Error("failed to register auth metrics", zap.Error(err),
+			zap.Bool("retry_safe", false),
+			zap.String("check", "duplicate metric names"))
+		return nil, nil, fmt.Errorf("auth metrics: %w", err)
 	}
 
 	h := handlers.New(log, cfg, ms, flowSvc, segSvc, storSvc, idmStore, checker, obj)
@@ -188,6 +200,7 @@ func newAPIServer(cfg *config.Config, log *zap.Logger, reg *metrics.Registry, po
 		Handlers:     h,
 		Checker:      checker,
 		AuthProvider: authProvider,
+		AuthMetrics:  authMetrics,
 		Gatherer:     reg.Gatherer(),
 		// HTTP middleware metrics use canonical portable names
 		// (http_request_duration_seconds / http_requests_total) and must
@@ -283,7 +296,7 @@ func logInternalIssuers(log *zap.Logger, cfg *config.Config) {
 
 // buildAuth registers the external issuer under the name "external", then
 // each internal issuer of the issuers file in file sequence (BR-MIA-24).
-func buildAuth(cfg *config.Config) (auth.Provider, error) {
+func buildAuth(cfg *config.Config, log *zap.Logger, reg prometheus.Registerer) (auth.Provider, error) {
 	if cfg.AppEnv == "development" {
 		return &auth.DevProvider{}, nil
 	}
@@ -295,6 +308,8 @@ func buildAuth(cfg *config.Config) (auth.Provider, error) {
 		ExternalIssuerURL: extURL,
 		ExternalAudience:  cfg.AuthExternalAudience,
 		CacheTTL:          cfg.AuthJWKSTTL,
+		Logger:            log,
+		Registerer:        reg,
 	}
 	for _, ii := range cfg.AuthInternalIssuers {
 		u, err := url.Parse(ii.IssuerURL)

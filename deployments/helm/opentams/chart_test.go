@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,8 +15,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/amagioss/opentams/internal/config"
+	"github.com/amagioss/opentams/pkg/jwtauth"
 )
 
 const (
@@ -961,6 +966,169 @@ func Test_TC_MIA_179_NotesExampleAndCIValues(t *testing.T) {
 		}
 		if strings.Contains(string(raw), "auth.internal.enabled") {
 			t.Error("example contains auth.internal.enabled")
+		}
+	})
+}
+
+// setServeEnv sets the minimum serve environment (as F6) with an external issuer.
+func setServeEnv(t *testing.T, externalURL, externalAudience, issuersFile string) {
+	t.Helper()
+	for k, v := range map[string]string{
+		"APP_ENV":                  "production",
+		"DB_HOST":                  "db.example.com",
+		"DB_NAME":                  "opentams",
+		"DB_USER":                  "opentams",
+		"DB_PASSWORD":              "s3cr3t",
+		"OBJECT_STORE_BUCKET":      "my-bucket",
+		"OBJECT_STORE_REGION":      "us-east-1",
+		"STORAGE_BACKEND_PROVIDER": "aws",
+		"AUTH_EXTERNAL_ISSUER_URL": externalURL,
+		"AUTH_EXTERNAL_AUDIENCE":   externalAudience,
+		"AUTH_ISSUERS_FILE":        issuersFile,
+	} {
+		t.Setenv(k, v)
+	}
+}
+
+func writeIssuersYAML(t *testing.T, entries []any) string {
+	t.Helper()
+	data, err := yaml.Marshal(map[string]any{"internal": entries})
+	if err != nil {
+		t.Fatalf("marshal issuers: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "issuers.yaml")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatalf("write issuers file: %v", err)
+	}
+	return path
+}
+
+// TC-MIA-172: The rendered file passes the application loader
+func Test_TC_MIA_172_RenderedFilePassesApplicationLoader(t *testing.T) {
+	entries := authConfigMapEntries(t, render(t, twoIssuers()...))
+	setServeEnv(t, "https://e.example.com", "ext", writeIssuersYAML(t, entries))
+
+	cfg, err := config.Load(config.ProcessServe)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	want := []config.InternalIssuer{
+		{Name: "cluster-a", IssuerURL: "https://a.example.com", Audience: "opentams", AllowedSubjects: []string{"svc-a"}},
+		{Name: "cluster-b", IssuerURL: "https://b.example.com", Audience: "opentams", AllowedSubjects: []string{"svc-b", "svc-c"}},
+	}
+	if !reflect.DeepEqual(cfg.AuthInternalIssuers, want) {
+		t.Errorf("AuthInternalIssuers = %v, want %v", cfg.AuthInternalIssuers, want)
+	}
+}
+
+// TC-MIA-180: The chart and the application agree
+func Test_TC_MIA_180_ChartAndApplicationAgree(t *testing.T) {
+	const extURL, extAud = "https://e.example.com", "ext"
+	external := []string{"auth.external.issuerURL=" + extURL, "auth.external.audience=" + extAud}
+	entry := func(name, issuerURL, audience string) map[string]any {
+		return map[string]any{"name": name, "issuerURL": issuerURL, "audience": audience, "allowedSubjects": []any{"svc-a"}}
+	}
+	loadApp := func(t *testing.T, entries ...any) error {
+		t.Helper()
+		setServeEnv(t, extURL, extAud, writeIssuersYAML(t, entries))
+		_, err := config.Load(config.ProcessServe)
+		return err
+	}
+
+	refused := []struct {
+		name    string
+		set     []string
+		entries []any
+	}{
+		{"duplicate name", withSets(oneIssuer("a", "https://a.example.com", "opentams"),
+			"auth.internal.issuers[1].name=a", "auth.internal.issuers[1].issuerURL=https://b.example.com",
+			"auth.internal.issuers[1].audience=opentams", "auth.internal.issuers[1].allowedSubjects[0]=svc-b"),
+			[]any{entry("a", "https://a.example.com", "opentams"), entry("a", "https://b.example.com", "opentams")}},
+		{"duplicate issuerURL", withSets(oneIssuer("a", "https://a.example.com", "opentams"),
+			"auth.internal.issuers[1].name=b", "auth.internal.issuers[1].issuerURL=https://a.example.com",
+			"auth.internal.issuers[1].audience=opentams", "auth.internal.issuers[1].allowedSubjects[0]=svc-b"),
+			[]any{entry("a", "https://a.example.com", "opentams"), entry("b", "https://a.example.com", "opentams")}},
+		{"same pair as external", oneIssuer("a", extURL, extAud), []any{entry("a", extURL, extAud)}},
+	}
+	for _, u := range []string{"ftp://x", "https://", "/path", "https://x/y?a=1", "https://x/y?", "https://x/y#f", "://x", "https://a b"} {
+		refused = append(refused, struct {
+			name    string
+			set     []string
+			entries []any
+		}{"issuerURL " + u, oneIssuer("a", u, "opentams"), []any{entry("a", u, "opentams")}})
+	}
+	for _, tc := range refused {
+		t.Run("refused "+tc.name, func(t *testing.T) {
+			if err := renderErr(t, append(slices.Clone(external), tc.set...)...); err == nil {
+				t.Error("chart accepts")
+			}
+			if err := loadApp(t, tc.entries...); err == nil {
+				t.Error("application accepts")
+			}
+		})
+	}
+
+	t.Run("refused name external", func(t *testing.T) {
+		if err := renderErr(t, append(slices.Clone(external), oneIssuer("external", "https://a.example.com", "opentams")...)...); err == nil {
+			t.Error("chart accepts")
+		}
+		if err := loadApp(t, entry("external", "https://a.example.com", "opentams")); err != nil {
+			t.Fatalf("config.Load: %v", err)
+		}
+		extU, _ := url.Parse(extURL)
+		aU, _ := url.Parse("https://a.example.com")
+		_, err := jwtauth.New(time.Minute,
+			jwtauth.IssuerConfig{Name: "external", IssuerURL: extU, Audience: []string{extAud}},
+			jwtauth.IssuerConfig{Name: "external", IssuerURL: aU, Audience: []string{"opentams"}})
+		if err == nil || !strings.Contains(err.Error(), `duplicate issuer name "external"`) {
+			t.Errorf("jwtauth.New error = %v, want duplicate issuer name \"external\"", err)
+		}
+	})
+
+	accepted := []struct {
+		name    string
+		set     []string
+		entries []any
+	}{
+		{"same issuerURL, other audience", append(slices.Clone(external), oneIssuer("a", extURL, "other")...),
+			[]any{entry("a", extURL, "other")}},
+		{"trailing slash is a different URL", append(slices.Clone(external), withSets(oneIssuer("a", "https://a.example.com", "opentams"),
+			"auth.internal.issuers[1].name=b", "auth.internal.issuers[1].issuerURL=https://a.example.com/",
+			"auth.internal.issuers[1].audience=opentams", "auth.internal.issuers[1].allowedSubjects[0]=svc-b")...),
+			[]any{entry("a", "https://a.example.com", "opentams"), entry("b", "https://a.example.com/", "opentams")}},
+	}
+	for _, tc := range accepted {
+		t.Run("control "+tc.name, func(t *testing.T) {
+			if err := renderErr(t, tc.set...); err != nil {
+				t.Errorf("chart refuses: %v", err)
+			}
+			if err := loadApp(t, tc.entries...); err != nil {
+				t.Errorf("application refuses: %v", err)
+			}
+		})
+	}
+
+	t.Run("control development without external", func(t *testing.T) {
+		set := append([]string{"app.env=development", "auth.external.issuerURL=", "auth.external.audience="},
+			oneIssuer("a", extURL, extAud)...)
+		if err := renderErr(t, set...); err != nil {
+			t.Errorf("chart refuses: %v", err)
+		}
+		setServeEnv(t, "", "", writeIssuersYAML(t, []any{entry("a", extURL, extAud)}))
+		t.Setenv("APP_ENV", "development")
+		if _, err := config.Load(config.ProcessServe); err != nil {
+			t.Errorf("application refuses: %v", err)
+		}
+	})
+
+	// A space inside the URL passes the chart and config.Load refuses it (BR-MIA-04 rule 4).
+	t.Run("KnownGap issuerURL with a space in the path", func(t *testing.T) {
+		const u = "https://x/a b"
+		if err := renderErr(t, append(slices.Clone(external), oneIssuer("a", u, "opentams")...)...); err != nil {
+			t.Errorf("known gap closed in the chart: render now refuses: %v", err)
+		}
+		if err := loadApp(t, entry("a", u, "opentams")); err == nil {
+			t.Error("known gap closed in the application: config.Load now accepts")
 		}
 	})
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/amagioss/opentams/internal/auth"
 	"github.com/amagioss/opentams/internal/config"
 )
 
@@ -407,6 +408,14 @@ func Test_TC_MIA_017_FileErrorsJoinOtherErrors(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "DB_HOST is required")
 	assert.Contains(t, err.Error(), "internal[0] (a): audience: is required")
+}
+
+// TC-MIA-018: an entry cannot take the name of the unmatched-issuer metric sentinel.
+func Test_TC_MIA_018_IssuerNameCannotCollideWithUnmatchedSentinel(t *testing.T) {
+	_, err := loadServeWithFile(t, oneEntry(auth.UnmatchedIssuer, "https://a.example.com", "aud"))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "name: must be a DNS label")
 }
 
 // TC-MIA-019: the old variables have no effect.
