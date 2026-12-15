@@ -1,6 +1,6 @@
 # Runbooks — authentication
 
-Status: draft. These runbooks apply after the change for multiple internal issuers is released ([design](../design/multi-issuer-auth/README.md)). Today the server has one internal issuer and none of the metrics of this page. Validate the runbooks after the first production deployment (REQ-OBS-08).
+Status: draft. These runbooks apply to the server with multiple internal issuers ([design](../design/multi-issuer-auth/README.md)), which is implemented on the branch `feat/multi-issuer-auth`. Servers from before this change have one internal issuer and none of the metrics of this page. Validate the runbooks after the first production deployment (REQ-OBS-08).
 
 Each runbook has the format of REQ-OBS-08: Symptoms, Dashboard view, Investigation steps, Recovery verification. The metrics, the log messages, and the alerts are in the [interface specification](../design/multi-issuer-auth/functional-design/interface-spec.md).
 

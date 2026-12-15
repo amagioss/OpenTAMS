@@ -15,10 +15,12 @@ All 28 parameters loaded from env vars. No config files. 12-factor app principle
 ## BR-CFG-03: External auth required in production; internal auth optional
 `AUTH_EXTERNAL_ISSUER_URL` and `AUTH_EXTERNAL_AUDIENCE` are required unless `APP_ENV=development`. Default `APP_ENV` is `production`, so external auth is required by default.
 
-`AUTH_INTERNAL_ISSUER_URL` and `AUTH_INTERNAL_AUDIENCE` are **optional** in every mode. They register a second issuer for service-to-service callers (e.g. Kubernetes ServiceAccount tokens, an M2M IdP). Plain Docker / VM topologies with no separate service-to-service IdP simply omit the pair — service callers authenticate via the external issuer, optionally with a distinct audience claim. Rationale and rejected alternatives are documented in `docs/requirements.md` REQ-SEC-01 (v1.2 decision block).
+> Superseded by the multiple-issuers change: internal issuers come from the file at `AUTH_ISSUERS_FILE` (BR-MIA-01 to BR-MIA-07). The old per-issuer variables have no effect. `Load(p Process)` reads only the variables of its process (BR-MIA-10, BR-MIA-11).
+
+The old text follows. The old issuer URL and audience variables were **optional** in every mode. They register a second issuer for service-to-service callers (e.g. Kubernetes ServiceAccount tokens, an M2M IdP). Plain Docker / VM topologies with no separate service-to-service IdP simply omit the pair — service callers authenticate via the external issuer, optionally with a distinct audience claim. Rationale and rejected alternatives are documented in `docs/requirements.md` REQ-SEC-01 (v1.2 decision block).
 
 ## BR-CFG-04: Pair rules
-`OBJECT_STORE_ACCESS_KEY_ID` and `OBJECT_STORE_SECRET_ACCESS_KEY` must be set together or not at all. Same for `SERVER_TLS_CERT_FILE` and `SERVER_TLS_KEY_FILE`. Same for `AUTH_INTERNAL_ISSUER_URL` and `AUTH_INTERNAL_AUDIENCE` — half-configuring the internal issuer would silently break service-to-service calls with "no_match" 401s, so the validator fails fast at startup instead.
+`OBJECT_STORE_ACCESS_KEY_ID` and `OBJECT_STORE_SECRET_ACCESS_KEY` must be set together or not at all. Same for `SERVER_TLS_CERT_FILE` and `SERVER_TLS_KEY_FILE`. Until the multiple-issuers change, the same applied to the old issuer URL and audience variables (removed by BR-MIA-07) — half-configuring the internal issuer would silently break service-to-service calls with "no_match" 401s, so the validator fails fast at startup instead.
 
 ## BR-CFG-05: Enum validation
 `APP_ENV` ∈ {`production`, `development`}. `LOG_LEVEL` ∈ {`debug`, `info`, `warn`, `error`}. `DB_SSLMODE` ∈ {`disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`}. Invalid enum returns default value AND an error — prevents cascade of downstream errors from a bad `APP_ENV` or `DB_SSLMODE`.

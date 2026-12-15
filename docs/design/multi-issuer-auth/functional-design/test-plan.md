@@ -267,7 +267,7 @@ The change breaks or replaces these tests of the current code. Change them in th
 
 **TC-MIA-034: `migrate` reads only the database and application groups.** Unit, `cmd/opentams`.
 - Given: `APP_ENV=production`, `DB_HOST=""`, `OBJECT_STORE_REGION=""`, `GC_BATCH_SIZE=0`, `AUTH_EXTERNAL_ISSUER_URL=""`, `SERVER_PORT=0`.
-- When: args `migrate version`. Repeat for `up`, `down`, `force 1`.
+- When: args `migrate version`. Repeat for `up`, `down 1`, `force 1`.
 - Then: the error names `DB_HOST` and no other variable of the list.
 - Rules: BR-MIA-10, BR-MIA-11.
 
@@ -536,7 +536,7 @@ All tests of this section use F1, F2, and F3 unless the test gives other values.
 
 **TC-MIA-093: Swaps during validations have no data race.** Unit, `-race`.
 - Given: warm cache with `k1`. F3 with `cooldown = 0`.
-- When: 8 goroutines call `Validate` with `k1` tokens for 500 ms. At the same time, one goroutine does this in a loop: `idp.AddKey("ES256")` (an extra key, fast to make under `-race`), advance the clock by TTL + 1s, then wait until F1 has one more JWKS hit (at most 1 s). Do not advance the clock again before this hit: four advances with no completed fetch make the keys expire.
+- When: one swapper goroutine loops: `idp.AddKey("ES256")` (an extra key, fast to make under `-race`), advance the clock by TTL + 1s, then wait until F1 has one more JWKS hit and the fetch published (at most 1 s for each wait). It stops when 6 fetches have completed, with an overall limit of 10 s. Do not advance the clock again before the fetch completes: four advances with no completed fetch make the keys expire. At the same time, 8 goroutines call `Validate` with `k1` tokens until the swapper stops, and call `runtime.Gosched()` once in each loop. A fixed 500 ms window starved the fetch goroutine at `GOMAXPROCS=1`.
 - Then: no call returns an error. F1 has more than 5 JWKS hits. The race detector reports nothing.
 - Rules: BR-MIA-41. NFR-MIA-R5.
 
@@ -785,7 +785,7 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 - Rules: BR-MIA-82.
 
 **TC-MIA-176: The schema refuses bad entries.** Helm (`lint`). Rows: no `name`, `name=Cluster_A`, an extra key `issuers[0].audiences[0]=x`, no `allowedSubjects`, `allowedSubjects[0]=""`, `audience=""`, and `issuerURL=""`.
-- Then: each `helm lint` gives an error. Two issuers: no error.
+- Then: each `helm lint` gives an error (the values schema stops lint). Two issuers: no error.
 - Rules: BR-MIA-83.
 
 **TC-MIA-177: Old keys do not stop the render.** Helm.
@@ -793,7 +793,7 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 - Then: `helm lint` passes. The render has no `AUTH_INTERNAL_*` env and no ConfigMap `-auth`.
 - Rules: BR-MIA-07, BR-MIA-83.
 
-**TC-MIA-178: The templates refuse the rules across entries.** Helm (`lint` and `render`). Each row sets `auth.external.issuerURL=https://e.example.com` and `auth.external.audience=ext`. Rows:
+**TC-MIA-178: The templates refuse the rules across entries.** Helm (`render`). `helm lint` does not refuse these rows: in lint mode Helm replaces `fail` with an INFO log line and exits 0. Each row sets `auth.external.issuerURL=https://e.example.com` and `auth.external.audience=ext`. Rows:
 
 | Issuers | Result |
 |---|---|

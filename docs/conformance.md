@@ -194,7 +194,7 @@ and decrements the object ref-count inside its transaction. The garbage collecto
 | Concern | Status | Notes |
 |---|---|---|
 | Bearer JWT, external OIDC issuer | Implemented | Configured via `AUTH_EXTERNAL_ISSUER_URL` + `AUTH_EXTERNAL_AUDIENCE`. JWKS rotation handled automatically by `pkg/jwtauth`. |
-| Bearer JWT, optional internal OIDC issuer | Implemented | Configured via `AUTH_INTERNAL_*`. Useful for service-to-service traffic from the same trust domain (e.g. Kubernetes ServiceAccount tokens). |
+| Bearer JWT, optional internal OIDC issuers | Implemented | Zero or more issuers, configured in the file at `AUTH_ISSUERS_FILE`. Each has its own audience and allowed subjects. Useful for service-to-service traffic from the same trust domain (e.g. Kubernetes ServiceAccount tokens). |
 | URL token auth (`url_token_auth`, `access_token` in query string) | Not implemented | Spec `securityScheme` for presigned-style URL access. OpenTAMS does not accept query-string tokens today. |
 | HTTP Basic auth (`basic_auth`) | Not implemented | Spec `securityScheme`. OpenTAMS does not accept HTTP Basic credentials today. |
 | Dev-mode auth (any token accepted) | Implemented | OpenTAMS-specific, not a TAMS `securityScheme`. Auto-selected when `APP_ENV=development` and external issuer is unconfigured. **Never** reaches production code paths — the production config-load path errors out without external auth configured. |

@@ -20,7 +20,9 @@ info:
     - **External clients** — JWTs from a configured external OIDC issuer, validated against `AUTH_EXTERNAL_ISSUER_URL` (required)
 
     Internal JWT validation is optional and enabled only when configured:
-    - **Internal services** — Kubernetes ServiceAccount JWTs, validated against `AUTH_INTERNAL_ISSUER_URL` (optional). When `AUTH_INTERNAL_ISSUER_URL` is not set, internal JWT validation is disabled. Both `AUTH_INTERNAL_ISSUER_URL` and `AUTH_INTERNAL_AUDIENCE` must either both be set or both be absent.
+    - **Internal services** — JWTs from one or more internal OIDC issuers (for example Kubernetes ServiceAccount tokens), listed in the file at `AUTH_ISSUERS_FILE` (optional). Each issuer has its own audience and list of allowed subjects. When `AUTH_ISSUERS_FILE` is not set, internal JWT validation is disabled.
+
+    If the server has no usable signing keys for the issuer of a token, it returns 503 with a `Retry-After` header.
 
     See the [Requirements Specification](./requirements.md) Section 11 for the full
     configuration reference including all `AUTH_*` environment variables, defaults, and valid values.
@@ -3469,5 +3471,7 @@ components:
         External issuer (always active):
         - **External clients** — JWTs from a configured external OIDC issuer, validated against `AUTH_EXTERNAL_ISSUER_URL`
 
-        Internal issuer (optional — enabled only when `AUTH_INTERNAL_ISSUER_URL` is set):
-        - **Internal services** — Kubernetes ServiceAccount JWTs, validated against `AUTH_INTERNAL_ISSUER_URL`
+        Internal issuers (optional — enabled only when `AUTH_ISSUERS_FILE` is set):
+        - **Internal services** — JWTs (for example Kubernetes ServiceAccount tokens) from the issuers listed in the file at `AUTH_ISSUERS_FILE`
+
+        If the server has no usable signing keys for the issuer of a token, it returns 503 with a `Retry-After` header.

@@ -215,8 +215,8 @@ request again.
 
 ### Chart checks
 
-`helm install` and `helm upgrade` refuse a bad issuer list before they change an
-object. The chart refuses a duplicate `name`, the name `external`, an `issuerURL` that
+`helm template`, `helm install`, and `helm upgrade` refuse a bad issuer list before
+they change an object. The chart refuses a duplicate `name`, the name `external`, an `issuerURL` that
 is not an absolute `http` or `https` URL or has a query or fragment, a duplicate
 `issuerURL`, and an entry with the same `issuerURL` and `audience` as `auth.external`.
 `helm lint` shows these as an INFO line, not as an error. Use `helm template` to see

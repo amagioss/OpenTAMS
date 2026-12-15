@@ -511,7 +511,7 @@ Remove the current `fail` checks for `auth.internal` from `opentams.validate` (`
 
 All comparisons are exact string comparisons, as in the application. `urlParse` calls the Go `url.Parse` (Sprig v3.3.0 `url.go:22-27`), the parser of the application. If it fails, it panics, and the render stops with its error.
 
-`opentams.validate` runs for each render (`deployment.yaml:1`, `migrate-job.yaml:2`). Thus a failed check stops `helm install` and `helm upgrade` before Helm changes an object.
+`opentams.validate` runs for each render (`deployment.yaml:1`, `migrate-job.yaml:2`). Thus a failed check stops `helm template`, `helm install`, and `helm upgrade` before Helm changes an object. `helm lint` does not stop: in lint mode Helm replaces `fail` with an INFO log line and exits 0. Only a values schema violation makes `helm lint` fail.
 
 The application keeps all its checks (BR-MIA-04, BR-MIA-24). Two cases pass the chart and still stop the server at startup:
 

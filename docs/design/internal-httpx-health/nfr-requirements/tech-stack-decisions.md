@@ -16,13 +16,13 @@ No other dependencies. `context` is stdlib. `time` is stdlib. Probe interfaces a
 | `internal/httpx/handlers` (new `health.go`) | `internal/httpx/health` | Checker injected into `Handler`. |
 | `internal/httpx/handlers` (new `health.go`) | `gen/api` | Response types only. |
 
-The `health` package does NOT import `metastore`, `objectstore`, or `jwtauth` — those packages' health-check methods satisfy the narrow probe interfaces defined locally (structural typing). Inversion of dependencies preserves the M11 rule that `pkg/` and leaf `internal/` packages stay decoupled.
+(The JWKS probe described below was removed by BR-MIA-88; only the `metastore` and `objectstore` probes remain.) The `health` package does NOT import `metastore`, `objectstore`, or `jwtauth` — those packages' health-check methods satisfy the narrow probe interfaces defined locally (structural typing). Inversion of dependencies preserves the M11 rule that `pkg/` and leaf `internal/` packages stay decoupled.
 
 ## Test stack
 
 | Decision | Choice | Rationale |
 |---|---|---|
-| Fakes | Hand-rolled `fakeDBProbe`, `fakeObjectStoreProbe`, `fakeJWKSProbe` with function-field shape | Consistent with M8/M9/M10/M12 pattern; no mock framework adopted. |
+| Fakes | Hand-rolled `fakeDBProbe`, `fakeObjectStoreProbe` (and, before BR-MIA-88, `fakeJWKSProbe`) with function-field shape | Consistent with M8/M9/M10/M12 pattern; no mock framework adopted. |
 | Timing assertions | Real `time.Sleep` + 100ms tolerance | `Checker` uses real `context.WithTimeout`; faking `time` would require a clock abstraction not present elsewhere in the codebase. 100ms tolerance is consistent with other timeout tests in `internal/idempotency`. |
 | Concurrency probe | Pair of fake probes that record `time.Now()` on entry; assert windows overlap | Proves parallelism without race-condition theater. |
 | Coverage | `go test -race -cover ./internal/httpx/health/...` target 100% | REQ-TEST-02 + race-clean is project default. |

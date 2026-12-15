@@ -6,6 +6,8 @@ status: Complete
 
 # Business Logic Model — internal/auth
 
+> **Superseded by the multiple-issuers change.** The types and the flow below describe one internal issuer and `IssuerType`. The current behaviour is in [`docs/design/multi-issuer-auth/functional-design/business-logic-model.md`](../../multi-issuer-auth/functional-design/business-logic-model.md) (BR-MIA-20 to BR-MIA-26).
+
 ## Types
 
 ```go

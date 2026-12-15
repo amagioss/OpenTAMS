@@ -152,15 +152,16 @@ func Middleware(logger *zap.Logger, writer httprecovery.ResponseWriter) gin.Hand
 
 ### Auth
 ```go
-func Auth(provider auth.Provider) gin.HandlerFunc
+func Auth(provider auth.Provider, m *auth.Metrics) gin.HandlerFunc
 func AuthSubject(c *gin.Context) string
 ```
 
 #### Business Rules
 - **BR-AUTH-01**: Extract Bearer token from `Authorization` header. If header absent or scheme is not `Bearer` → 401 via ErrorHandler, `c.Abort()`.
-- **BR-AUTH-02**: Call `provider.Validate(ctx, token)`. On any error (`ErrTokenExpired`, `ErrUnauthorized`, other) → 401, `c.Abort()`.
+- **BR-AUTH-02**: Call `provider.Authenticate(ctx, token)`. On error, pass the `AppError` of the `*auth.Failure` through unchanged (BR-MIA-61): 401 (`unauthorized`, `token-expired`), 403 (`forbidden`, subject not on the allowlist), or 503 (`dependency-unavailable`, with `Retry-After`; BR-MIA-62). An error that is not an `*auth.Failure` gives 401. `c.Abort()`.
 - **BR-AUTH-03**: On success: store subject string in `gin.Context` under a typed key.
 - **BR-AUTH-04**: Auth errors are passed to `c.Error(err)` and handled by `ErrorHandler` middleware — Auth itself does not write the response.
+- **BR-MIA-70, BR-MIA-76**: Each request is counted once in `opentams_auth_requests_total{issuer,outcome}` through `m` (`m` may be nil). The request log gets `auth_subject` and `auth_issuer` on success, and `auth_failure` on failure (with `auth_subject` and `auth_issuer` for a 403).
 
 ### ErrorHandler
 ```go

@@ -8,7 +8,7 @@ status: Proposed
 
 This folder is the complete design for more than one internal JWT issuer in OpenTAMS. It is the input for the code change. A reader with no other project context must be able to write the code and the tests from this folder and the documents that it links.
 
-Status: designed, not implemented. Today the code accepts one external issuer and at most one internal issuer, set with `AUTH_INTERNAL_ISSUER_URL`, `AUTH_INTERNAL_AUDIENCE`, and `AUTH_INTERNAL_ALLOWED_SUBJECTS` (`internal/config/config.go`, `cmd/opentams/serve.go:263-291`).
+Status: implemented on the branch `feat/multi-issuer-auth`. The code accepts one external issuer and zero or more internal issuers from the file at `AUTH_ISSUERS_FILE`. The old variables `AUTH_INTERNAL_ISSUER_URL`, `AUTH_INTERNAL_AUDIENCE`, and `AUTH_INTERNAL_ALLOWED_SUBJECTS` have no effect. Where this design and the code differ, the code is correct (`AGENTS.md`).
 
 The text follows ASD-STE100 Simplified Technical English in pragmatic mode. Code, identifiers, commands, and quoted text keep their original form.
 
