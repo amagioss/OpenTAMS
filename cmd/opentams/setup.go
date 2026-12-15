@@ -17,8 +17,8 @@ import (
 
 // loadConfig logs a configuration error with a temporary logger, because
 // the process logger needs the configuration (REQ-USE-05).
-func loadConfig() (*config.Config, error) {
-	cfg, err := config.Load()
+func loadConfig(p config.Process) (*config.Config, error) {
+	cfg, err := config.Load(p)
 	if err != nil {
 		tmpLog := zap.Must(zap.NewProduction())
 		defer tmpLog.Sync() //nolint:errcheck // process is exiting; an unflushed final-log error is not actionable.

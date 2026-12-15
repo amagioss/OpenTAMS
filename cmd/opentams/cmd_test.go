@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -104,14 +105,14 @@ func TestMigrateCmd_NoSubcommandShowsHelp(t *testing.T) {
 	assert.Contains(t, help, "force")
 }
 
-// TC-CMD-SERVE-01: serve returns an error when required config env vars are absent.
+// TC-CMD-SERVE-01, TC-MIA-035: serve returns an error when required config env vars are absent.
 func TestServeCmd_MissingConfig(t *testing.T) {
 	// Ensure required env vars are unset so config.Load fails.
 	for _, key := range []string{
 		"DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD",
 		"OBJECT_STORE_BUCKET", "OBJECT_STORE_REGION", "STORAGE_BACKEND_PROVIDER",
 		"AUTH_EXTERNAL_ISSUER_URL", "AUTH_EXTERNAL_AUDIENCE",
-		"AUTH_INTERNAL_ISSUER_URL", "AUTH_INTERNAL_AUDIENCE",
+		"AUTH_ISSUERS_FILE",
 	} {
 		t.Setenv(key, "")
 	}
@@ -135,4 +136,71 @@ func TestServeCmd_HelpDescribesRole(t *testing.T) {
 	// Must explain when to run it and what it does — not just list flags.
 	assert.Contains(t, help, "SIGTERM")
 	assert.Contains(t, help, "migrate")
+}
+
+// setProductionEnvWithBadValues sets a production environment in which DB_HOST
+// is empty and every other group has an invalid value.
+func setProductionEnvWithBadValues(t *testing.T) {
+	t.Helper()
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("DB_HOST", "")
+	t.Setenv("DB_NAME", "x")
+	t.Setenv("DB_USER", "x")
+	t.Setenv("DB_PASSWORD", "x")
+	t.Setenv("OBJECT_STORE_BUCKET", "x")
+	t.Setenv("OBJECT_STORE_REGION", "")
+	t.Setenv("STORAGE_BACKEND_PROVIDER", "s3")
+	t.Setenv("GC_BATCH_SIZE", "0")
+	t.Setenv("SERVER_PORT", "0")
+	t.Setenv("AUTH_JWKS_TTL", "1s")
+	t.Setenv("AUTH_EXTERNAL_ISSUER_URL", "")
+	t.Setenv("AUTH_EXTERNAL_AUDIENCE", "")
+	t.Setenv("AUTH_ISSUERS_FILE", "")
+}
+
+// TC-MIA-033: gc does not read the authentication variables.
+func Test_TC_MIA_033_GCDoesNotReadAuthVariables(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("DB_HOST", "")
+	t.Setenv("AUTH_JWKS_TTL", "1s")
+	t.Setenv("AUTH_EXTERNAL_ISSUER_URL", "")
+
+	root := newRootCmd()
+	root.SetErr(&bytes.Buffer{})
+	root.SetArgs([]string{"gc", "--once"})
+
+	err := root.Execute()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "DB_HOST")
+	assert.NotContains(t, err.Error(), "AUTH_")
+}
+
+// TC-MIA-034: migrate reads only the database and application groups.
+func Test_TC_MIA_034_MigrateReadsOnlyDatabaseAndApplication(t *testing.T) {
+	for _, args := range [][]string{
+		{"migrate", "version"},
+		{"migrate", "up"},
+		{"migrate", "down", "1"},
+		{"migrate", "force", "1"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			setProductionEnvWithBadValues(t)
+
+			root := newRootCmd()
+			root.SetErr(&bytes.Buffer{})
+			root.SetOut(&bytes.Buffer{})
+			root.SetArgs(args)
+
+			err := root.Execute()
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "DB_HOST")
+			for _, other := range []string{
+				"OBJECT_STORE_REGION", "GC_BATCH_SIZE", "AUTH_EXTERNAL_ISSUER_URL", "AUTH_JWKS_TTL", "SERVER_PORT",
+			} {
+				assert.NotContains(t, err.Error(), other)
+			}
+		})
+	}
 }

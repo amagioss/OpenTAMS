@@ -21,16 +21,13 @@ func setRequiredEnv(t *testing.T) {
 	t.Setenv("STORAGE_BACKEND_PROVIDER", "aws")
 	t.Setenv("AUTH_EXTERNAL_ISSUER_URL", "https://external.issuer.example.com")
 	t.Setenv("AUTH_EXTERNAL_AUDIENCE", "external-audience")
-	t.Setenv("AUTH_INTERNAL_ISSUER_URL", "https://internal.issuer.example.com")
-	t.Setenv("AUTH_INTERNAL_AUDIENCE", "internal-audience")
-	t.Setenv("AUTH_INTERNAL_ALLOWED_SUBJECTS", "system:serviceaccount:opentams:loader")
 }
 
 // TC-CFG-01: minimum required env set → Load succeeds with correct types and defaults
 func TestLoad_ValidMinimum(t *testing.T) {
 	setRequiredEnv(t)
 
-	cfg, err := config.Load()
+	cfg, err := config.Load(config.ProcessServe)
 	if err != nil {
 		t.Fatalf("Load() unexpected error: %v", err)
 	}
@@ -98,7 +95,7 @@ func TestLoad_MissingDBHost(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("DB_HOST", "")
 
-	_, err := config.Load()
+	_, err := config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error for missing DB_HOST, got nil")
 	}
@@ -114,7 +111,7 @@ func TestLoad_MultipleRequiredMissing(t *testing.T) {
 	t.Setenv("DB_USER", "")
 	t.Setenv("DB_PASSWORD", "")
 
-	_, err := config.Load()
+	_, err := config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error for missing fields, got nil")
 	}
@@ -133,9 +130,8 @@ func TestLoad_ProductionMissingAuth(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("APP_ENV", "production")
 	t.Setenv("AUTH_EXTERNAL_ISSUER_URL", "")
-	t.Setenv("AUTH_INTERNAL_ISSUER_URL", "")
 
-	_, err := config.Load()
+	_, err := config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error for missing auth fields in production, got nil")
 	}
@@ -150,10 +146,8 @@ func TestLoad_DevelopmentAuthNotRequired(t *testing.T) {
 	t.Setenv("APP_ENV", "development")
 	t.Setenv("AUTH_EXTERNAL_ISSUER_URL", "")
 	t.Setenv("AUTH_EXTERNAL_AUDIENCE", "")
-	t.Setenv("AUTH_INTERNAL_ISSUER_URL", "")
-	t.Setenv("AUTH_INTERNAL_AUDIENCE", "")
 
-	cfg, err := config.Load()
+	cfg, err := config.Load(config.ProcessServe)
 	if err != nil {
 		t.Fatalf("Load() unexpected error in development mode: %v", err)
 	}
@@ -168,7 +162,7 @@ func TestLoad_ObjectStoreKeyPairRequired(t *testing.T) {
 	t.Setenv("OBJECT_STORE_ACCESS_KEY_ID", "mykey")
 	t.Setenv("OBJECT_STORE_SECRET_ACCESS_KEY", "")
 
-	_, err := config.Load()
+	_, err := config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("expected error when ACCESS_KEY_ID set without SECRET, got nil")
 	}
@@ -180,7 +174,7 @@ func TestLoad_ObjectStoreKeyPairRequired(t *testing.T) {
 	t.Setenv("OBJECT_STORE_ACCESS_KEY_ID", "")
 	t.Setenv("OBJECT_STORE_SECRET_ACCESS_KEY", "mysecret")
 
-	_, err = config.Load()
+	_, err = config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("expected error when SECRET set without ACCESS_KEY_ID, got nil")
 	}
@@ -195,7 +189,7 @@ func TestLoad_TLSPairRequired(t *testing.T) {
 	t.Setenv("SERVER_TLS_CERT_FILE", "/path/to/cert.pem")
 	t.Setenv("SERVER_TLS_KEY_FILE", "")
 
-	_, err := config.Load()
+	_, err := config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("expected error when TLS_CERT_FILE set without TLS_KEY_FILE, got nil")
 	}
@@ -207,7 +201,7 @@ func TestLoad_TLSPairRequired(t *testing.T) {
 	t.Setenv("SERVER_TLS_CERT_FILE", "")
 	t.Setenv("SERVER_TLS_KEY_FILE", "/path/to/key.pem")
 
-	_, err = config.Load()
+	_, err = config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("expected error when TLS_KEY_FILE set without TLS_CERT_FILE, got nil")
 	}
@@ -221,7 +215,7 @@ func TestLoad_InvalidAppEnv(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("APP_ENV", "staging")
 
-	_, err := config.Load()
+	_, err := config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error for invalid APP_ENV, got nil")
 	}
@@ -235,7 +229,7 @@ func TestLoad_InvalidLogLevel(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("LOG_LEVEL", "verbose")
 
-	_, err := config.Load()
+	_, err := config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error for invalid LOG_LEVEL, got nil")
 	}
@@ -249,7 +243,7 @@ func TestLoad_InvalidDuration(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("SERVER_GRACEFUL_SHUTDOWN_PERIOD", "not-a-duration")
 
-	_, err := config.Load()
+	_, err := config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error for invalid duration, got nil")
 	}
@@ -263,7 +257,7 @@ func TestLoad_InvalidInteger(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("SERVER_PORT", "not-a-port")
 
-	_, err := config.Load()
+	_, err := config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error for invalid SERVER_PORT, got nil")
 	}
@@ -278,7 +272,7 @@ func TestRedacted(t *testing.T) {
 	t.Setenv("OBJECT_STORE_ACCESS_KEY_ID", "myaccesskey")
 	t.Setenv("OBJECT_STORE_SECRET_ACCESS_KEY", "mysecretkey")
 
-	cfg, err := config.Load()
+	cfg, err := config.Load(config.ProcessServe)
 	if err != nil {
 		t.Fatalf("Load() unexpected error: %v", err)
 	}
@@ -309,7 +303,7 @@ func TestLoad_InvalidPort(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("SERVER_PORT", "99999")
 
-	_, err := config.Load()
+	_, err := config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error for out-of-range SERVER_PORT, got nil")
 	}
@@ -319,7 +313,7 @@ func TestLoad_InvalidPort(t *testing.T) {
 
 	// zero port also invalid
 	t.Setenv("SERVER_PORT", "0")
-	_, err = config.Load()
+	_, err = config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error for SERVER_PORT=0, got nil")
 	}
@@ -331,7 +325,7 @@ func TestLoad_InvalidPoolSizing(t *testing.T) {
 	t.Setenv("DB_POOL_MIN", "10")
 	t.Setenv("DB_POOL_MAX", "5")
 
-	_, err := config.Load()
+	_, err := config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error for DB_POOL_MIN >= DB_POOL_MAX, got nil")
 	}
@@ -342,7 +336,7 @@ func TestLoad_InvalidPoolSizing(t *testing.T) {
 	// pool min < 1
 	t.Setenv("DB_POOL_MIN", "0")
 	t.Setenv("DB_POOL_MAX", "10")
-	_, err = config.Load()
+	_, err = config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error for DB_POOL_MIN=0, got nil")
 	}
@@ -353,7 +347,7 @@ func TestLoad_InvalidPoolSizing(t *testing.T) {
 	// invalid DB_PORT
 	t.Setenv("DB_POOL_MIN", "2")
 	t.Setenv("DB_PORT", "99999")
-	_, err = config.Load()
+	_, err = config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error for out-of-range DB_PORT, got nil")
 	}
@@ -371,7 +365,7 @@ func TestLoad_PoolMaxAboveUpperBound(t *testing.T) {
 	t.Setenv("DB_POOL_MIN", "10")
 	t.Setenv("DB_POOL_MAX", "100001")
 
-	_, err := config.Load()
+	_, err := config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error for DB_POOL_MAX > 100000, got nil")
 	}
@@ -384,7 +378,7 @@ func TestLoad_PoolMaxAboveUpperBound(t *testing.T) {
 
 	// boundary: 100_000 itself should be accepted
 	t.Setenv("DB_POOL_MAX", "100000")
-	if _, err := config.Load(); err != nil {
+	if _, err := config.Load(config.ProcessServe); err != nil {
 		t.Errorf("Load() with DB_POOL_MAX=100000 should be accepted, got %v", err)
 	}
 }
@@ -395,7 +389,7 @@ func TestLoad_MissingObjectStoreFields(t *testing.T) {
 	t.Setenv("OBJECT_STORE_BUCKET", "")
 	t.Setenv("OBJECT_STORE_REGION", "")
 
-	_, err := config.Load()
+	_, err := config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error for missing object store fields, got nil")
 	}
@@ -407,21 +401,17 @@ func TestLoad_MissingObjectStoreFields(t *testing.T) {
 	}
 }
 
-// TC-CFG-13b: production + missing auth audience fields → errors named
+// TC-CFG-13b: production + missing external audience → error named
 func TestLoad_ProductionMissingAuthAudience(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("AUTH_EXTERNAL_AUDIENCE", "")
-	t.Setenv("AUTH_INTERNAL_AUDIENCE", "")
 
-	_, err := config.Load()
+	_, err := config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error for missing auth audience fields, got nil")
 	}
 	if !strings.Contains(err.Error(), "AUTH_EXTERNAL_AUDIENCE") {
 		t.Errorf("error %q does not mention AUTH_EXTERNAL_AUDIENCE", err.Error())
-	}
-	if !strings.Contains(err.Error(), "AUTH_INTERNAL_AUDIENCE") {
-		t.Errorf("error %q does not mention AUTH_INTERNAL_AUDIENCE", err.Error())
 	}
 }
 
@@ -435,9 +425,8 @@ func TestLoad_NonDefaultValues(t *testing.T) {
 	t.Setenv("LOG_LEVEL", "debug")
 	t.Setenv("SERVER_GRACEFUL_SHUTDOWN_PERIOD", "60s")
 	t.Setenv("OBJECT_STORE_PRESIGN_EXPIRY", "2h")
-	t.Setenv("GC_BATCH_SIZE", "200")
 
-	cfg, err := config.Load()
+	cfg, err := config.Load(config.ProcessServe)
 	if err != nil {
 		t.Fatalf("Load() unexpected error: %v", err)
 	}
@@ -463,9 +452,6 @@ func TestLoad_NonDefaultValues(t *testing.T) {
 	if cfg.ObjectStorePresignExpiry != 2*time.Hour {
 		t.Errorf("ObjectStorePresignExpiry = %v, want 2h", cfg.ObjectStorePresignExpiry)
 	}
-	if cfg.GCBatchSize != 200 {
-		t.Errorf("GCBatchSize = %d, want 200", cfg.GCBatchSize)
-	}
 }
 
 // TC-CFG-14: IDEMPOTENCY_STALE_THRESHOLD must be < IDEMPOTENCY_KEY_TTL.
@@ -477,7 +463,7 @@ func TestLoad_StaleThresholdMustBeLessThanKeyTTL(t *testing.T) {
 	t.Setenv("IDEMPOTENCY_KEY_TTL", "60s")
 	t.Setenv("IDEMPOTENCY_STALE_THRESHOLD", "60s")
 
-	_, err := config.Load()
+	_, err := config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error when STALE_THRESHOLD >= KEY_TTL, got nil")
 	}
@@ -500,7 +486,7 @@ func TestLoad_IdempotencyDurationsMustBePositive(t *testing.T) {
 			setRequiredEnv(t)
 			t.Setenv(tc.env, "0s")
 
-			_, err := config.Load()
+			_, err := config.Load(config.ProcessServe)
 			if err == nil {
 				t.Fatalf("Load() expected error when %s = 0, got nil", tc.env)
 			}
@@ -511,93 +497,6 @@ func TestLoad_IdempotencyDurationsMustBePositive(t *testing.T) {
 	}
 }
 
-// TC-CFG-16: AUTH_INTERNAL_* is optional in production. Plain Docker / VM
-// deployments often have no separate service-to-service IdP; the external
-// issuer is the sole authentication surface in that topology.
-func TestLoad_InternalAuthOptionalInProduction(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv("AUTH_INTERNAL_ISSUER_URL", "")
-	t.Setenv("AUTH_INTERNAL_AUDIENCE", "")
-
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatalf("Load() unexpected error when internal auth pair is empty: %v", err)
-	}
-	if cfg.AuthInternalIssuerURL != "" {
-		t.Errorf("AuthInternalIssuerURL = %q, want empty", cfg.AuthInternalIssuerURL)
-	}
-	if cfg.AuthInternalAudience != "" {
-		t.Errorf("AuthInternalAudience = %q, want empty", cfg.AuthInternalAudience)
-	}
-}
-
-// TC-CFG-17: AUTH_INTERNAL_* is both-or-neither. Setting only one half
-// is a misconfiguration whether in production or development — the
-// validator cannot register a partial issuer.
-func TestLoad_InternalAuthBothOrNeither(t *testing.T) {
-	t.Run("issuer without audience", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("AUTH_INTERNAL_AUDIENCE", "")
-
-		_, err := config.Load()
-		if err == nil {
-			t.Fatal("Load() expected error when AUTH_INTERNAL_ISSUER_URL set without AUDIENCE, got nil")
-		}
-		if !strings.Contains(err.Error(), "AUTH_INTERNAL_AUDIENCE") {
-			t.Errorf("error %q does not mention AUTH_INTERNAL_AUDIENCE", err.Error())
-		}
-	})
-
-	t.Run("audience without issuer", func(t *testing.T) {
-		setRequiredEnv(t)
-		t.Setenv("AUTH_INTERNAL_ISSUER_URL", "")
-
-		_, err := config.Load()
-		if err == nil {
-			t.Fatal("Load() expected error when AUTH_INTERNAL_AUDIENCE set without ISSUER_URL, got nil")
-		}
-		if !strings.Contains(err.Error(), "AUTH_INTERNAL_ISSUER_URL") {
-			t.Errorf("error %q does not mention AUTH_INTERNAL_ISSUER_URL", err.Error())
-		}
-	})
-}
-
-// TC-CFG-17b: when the internal issuer is enabled, the subject allowlist is
-// mandatory — it fails closed rather than granting every internal token access.
-func TestLoad_InternalAuthRequiresAllowlist(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv("AUTH_INTERNAL_ALLOWED_SUBJECTS", "")
-
-	_, err := config.Load()
-	if err == nil {
-		t.Fatal("Load() expected error when AUTH_INTERNAL_ISSUER_URL set without ALLOWED_SUBJECTS, got nil")
-	}
-	if !strings.Contains(err.Error(), "AUTH_INTERNAL_ALLOWED_SUBJECTS") {
-		t.Errorf("error %q does not mention AUTH_INTERNAL_ALLOWED_SUBJECTS", err.Error())
-	}
-}
-
-// TC-CFG-17c: AUTH_INTERNAL_ALLOWED_SUBJECTS is comma-separated; whitespace is
-// trimmed and empty entries are dropped.
-func TestLoad_InternalAllowedSubjectsParsing(t *testing.T) {
-	setRequiredEnv(t)
-	t.Setenv("AUTH_INTERNAL_ALLOWED_SUBJECTS", " system:serviceaccount:opentams:loader , ,system:serviceaccount:opentams:reaper ")
-
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatalf("Load() unexpected error: %v", err)
-	}
-	want := []string{"system:serviceaccount:opentams:loader", "system:serviceaccount:opentams:reaper"}
-	if len(cfg.AuthInternalAllowedSubjects) != len(want) {
-		t.Fatalf("AuthInternalAllowedSubjects = %v, want %v", cfg.AuthInternalAllowedSubjects, want)
-	}
-	for i, s := range want {
-		if cfg.AuthInternalAllowedSubjects[i] != s {
-			t.Errorf("AuthInternalAllowedSubjects[%d] = %q, want %q", i, cfg.AuthInternalAllowedSubjects[i], s)
-		}
-	}
-}
-
 // TC-CFG-18: DB_SSLMODE defaults to "prefer" in development to match the
 // classic libpq behaviour (TLS if offered, plaintext otherwise) so a local
 // Postgres without TLS still works.
@@ -605,7 +504,7 @@ func TestLoad_DBSSLModeDefaultDevelopment(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("APP_ENV", "development")
 
-	cfg, err := config.Load()
+	cfg, err := config.Load(config.ProcessServe)
 	if err != nil {
 		t.Fatalf("Load() unexpected error: %v", err)
 	}
@@ -621,7 +520,7 @@ func TestLoad_DBSSLModeAcceptsAllValidValues(t *testing.T) {
 			setRequiredEnv(t)
 			t.Setenv("DB_SSLMODE", mode)
 
-			cfg, err := config.Load()
+			cfg, err := config.Load(config.ProcessServe)
 			if err != nil {
 				t.Fatalf("Load() unexpected error for DB_SSLMODE=%s: %v", mode, err)
 			}
@@ -637,7 +536,7 @@ func TestLoad_DBSSLModeInvalid(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("DB_SSLMODE", "yolo")
 
-	_, err := config.Load()
+	_, err := config.Load(config.ProcessServe)
 	if err == nil {
 		t.Fatal("Load() expected error for invalid DB_SSLMODE, got nil")
 	}
@@ -646,12 +545,12 @@ func TestLoad_DBSSLModeInvalid(t *testing.T) {
 	}
 }
 
-func assertLoadErrorNames(t *testing.T, env, value string) {
+func assertLoadErrorNames(t *testing.T, p config.Process, env, value string) {
 	t.Helper()
 	setRequiredEnv(t)
 	t.Setenv(env, value)
 
-	_, err := config.Load()
+	_, err := config.Load(p)
 	if err == nil {
 		t.Fatalf("Load() expected error for %s=%s, got nil", env, value)
 	}
@@ -660,12 +559,12 @@ func assertLoadErrorNames(t *testing.T, env, value string) {
 	}
 }
 
-func assertLoadAccepts(t *testing.T, env, value string) *config.Config {
+func assertLoadAccepts(t *testing.T, p config.Process, env, value string) *config.Config {
 	t.Helper()
 	setRequiredEnv(t)
 	t.Setenv(env, value)
 
-	cfg, err := config.Load()
+	cfg, err := config.Load(p)
 	if err != nil {
 		t.Fatalf("Load() unexpected error for %s=%s: %v", env, value, err)
 	}
@@ -675,10 +574,10 @@ func assertLoadAccepts(t *testing.T, env, value string) *config.Config {
 // TC-GC-150: Presign time below 300 s
 func TestLoad_PresignExpiryMinimum(t *testing.T) {
 	t.Run("299s rejected", func(t *testing.T) {
-		assertLoadErrorNames(t, "OBJECT_STORE_PRESIGN_EXPIRY", "299s")
+		assertLoadErrorNames(t, config.ProcessServe, "OBJECT_STORE_PRESIGN_EXPIRY", "299s")
 	})
 	t.Run("300s accepted", func(t *testing.T) {
-		cfg := assertLoadAccepts(t, "OBJECT_STORE_PRESIGN_EXPIRY", "300s")
+		cfg := assertLoadAccepts(t, config.ProcessServe, "OBJECT_STORE_PRESIGN_EXPIRY", "300s")
 		if cfg.ObjectStorePresignExpiry != 300*time.Second {
 			t.Errorf("ObjectStorePresignExpiry = %v, want 5m0s", cfg.ObjectStorePresignExpiry)
 		}
@@ -689,7 +588,7 @@ func TestLoad_PresignExpiryMinimum(t *testing.T) {
 func TestLoad_GCBatchSizeRange(t *testing.T) {
 	for _, v := range []string{"0", "1001"} {
 		t.Run(v+" rejected", func(t *testing.T) {
-			assertLoadErrorNames(t, "GC_BATCH_SIZE", v)
+			assertLoadErrorNames(t, config.ProcessGC, "GC_BATCH_SIZE", v)
 		})
 	}
 	for _, tc := range []struct {
@@ -697,7 +596,7 @@ func TestLoad_GCBatchSizeRange(t *testing.T) {
 		want  int
 	}{{"1", 1}, {"1000", 1000}} {
 		t.Run(tc.value+" accepted", func(t *testing.T) {
-			cfg := assertLoadAccepts(t, "GC_BATCH_SIZE", tc.value)
+			cfg := assertLoadAccepts(t, config.ProcessGC, "GC_BATCH_SIZE", tc.value)
 			if cfg.GCBatchSize != tc.want {
 				t.Errorf("GCBatchSize = %d, want %d", cfg.GCBatchSize, tc.want)
 			}
@@ -708,10 +607,10 @@ func TestLoad_GCBatchSizeRange(t *testing.T) {
 // TC-GC-152: Poll interval
 func TestLoad_GCPollIntervalPositive(t *testing.T) {
 	t.Run("0s rejected", func(t *testing.T) {
-		assertLoadErrorNames(t, "GC_POLL_INTERVAL", "0s")
+		assertLoadErrorNames(t, config.ProcessGC, "GC_POLL_INTERVAL", "0s")
 	})
 	t.Run("1s accepted", func(t *testing.T) {
-		cfg := assertLoadAccepts(t, "GC_POLL_INTERVAL", "1s")
+		cfg := assertLoadAccepts(t, config.ProcessGC, "GC_POLL_INTERVAL", "1s")
 		if cfg.GCPollInterval != time.Second {
 			t.Errorf("GCPollInterval = %v, want 1s", cfg.GCPollInterval)
 		}
@@ -721,10 +620,10 @@ func TestLoad_GCPollIntervalPositive(t *testing.T) {
 // TC-GC-153: Allocation grace
 func TestLoad_GCAllocationGraceNotNegative(t *testing.T) {
 	t.Run("-1s rejected", func(t *testing.T) {
-		assertLoadErrorNames(t, "GC_ALLOCATION_GRACE", "-1s")
+		assertLoadErrorNames(t, config.ProcessGC, "GC_ALLOCATION_GRACE", "-1s")
 	})
 	t.Run("0s accepted", func(t *testing.T) {
-		cfg := assertLoadAccepts(t, "GC_ALLOCATION_GRACE", "0s")
+		cfg := assertLoadAccepts(t, config.ProcessGC, "GC_ALLOCATION_GRACE", "0s")
 		if cfg.GCAllocationGrace != 0 {
 			t.Errorf("GCAllocationGrace = %v, want 0s", cfg.GCAllocationGrace)
 		}
@@ -735,7 +634,7 @@ func TestLoad_GCAllocationGraceNotNegative(t *testing.T) {
 func TestLoad_GCDefaults(t *testing.T) {
 	setRequiredEnv(t)
 
-	cfg, err := config.Load()
+	cfg, err := config.Load(config.ProcessGC)
 	if err != nil {
 		t.Fatalf("Load() unexpected error: %v", err)
 	}
@@ -755,7 +654,7 @@ func TestLoad_GCDefaults(t *testing.T) {
 
 // TC-GC-155: The storage ID setting
 func TestLoad_ObjectStoreID(t *testing.T) {
-	cfg := assertLoadAccepts(t, "OPENTAMS_OBJECT_STORE_ID", "store-b")
+	cfg := assertLoadAccepts(t, config.ProcessGC, "OPENTAMS_OBJECT_STORE_ID", "store-b")
 	if cfg.ObjectStoreID != "store-b" {
 		t.Errorf("ObjectStoreID = %q, want store-b", cfg.ObjectStoreID)
 	}

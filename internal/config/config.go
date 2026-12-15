@@ -6,8 +6,12 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"strings"
 	"time"
+)
+
+const (
+	minJWKSTTL = 30 * time.Second
+	maxJWKSTTL = time.Hour
 )
 
 // Config holds all validated runtime configuration for OpenTAMS.
@@ -44,12 +48,11 @@ type Config struct {
 	// Auth
 	AuthExternalIssuerURL string
 	AuthExternalAudience  string
-	AuthInternalIssuerURL string
-	AuthInternalAudience  string
-	// AuthInternalAllowedSubjects is the allowlist of exact "sub" claims (e.g.
-	// system:serviceaccount:<ns>:<name>) permitted on internal-issuer tokens.
-	AuthInternalAllowedSubjects []string
-	AuthJWKSTTL                 time.Duration
+	// AuthIssuersFile is the path of the issuers file (AUTH_ISSUERS_FILE).
+	AuthIssuersFile string
+	// AuthInternalIssuers holds the entries of the issuers file, in file order.
+	AuthInternalIssuers []InternalIssuer
+	AuthJWKSTTL         time.Duration
 
 	// App
 	AppEnv                    string
@@ -64,9 +67,28 @@ type Config struct {
 	GCAllocationGrace time.Duration
 }
 
-// Load reads all environment variables, applies defaults, validates, and returns
-// a Config. All validation errors are collected and returned together via errors.Join.
-func Load() (*Config, error) {
+// Process identifies the command that loads the configuration. Each process
+// reads and validates only its own variables (BR-MIA-11).
+type Process int
+
+// The processes that call Load. The zero value is not a valid process.
+const (
+	ProcessServe Process = iota + 1
+	ProcessGC
+	ProcessMigrate
+)
+
+// Load reads the environment variables of process p, applies defaults,
+// validates, and returns a Config. All validation errors are collected and
+// returned together via errors.Join. Fields of a group that p does not use
+// keep their zero value.
+func Load(p Process) (*Config, error) {
+	if p != ProcessServe && p != ProcessGC && p != ProcessMigrate {
+		return nil, fmt.Errorf("config: unknown process %d", int(p))
+	}
+	serve := p == ProcessServe
+	gc := p == ProcessGC
+
 	var errs []error
 
 	add := func(err error) {
@@ -74,21 +96,13 @@ func Load() (*Config, error) {
 			errs = append(errs, err)
 		}
 	}
+	fail := func(format string, args ...any) {
+		errs = append(errs, fmt.Errorf(format, args...))
+	}
 
 	c := &Config{}
 
 	var err error
-
-	c.ServerPort, err = getInt("SERVER_PORT", 8080)
-	add(err)
-	c.ServerTLSCertFile = getString("SERVER_TLS_CERT_FILE", "")
-	c.ServerTLSKeyFile = getString("SERVER_TLS_KEY_FILE", "")
-	c.ServerGracefulShutdownPeriod, err = getDuration("SERVER_GRACEFUL_SHUTDOWN_PERIOD", 30*time.Second)
-	add(err)
-	c.ServerRateLimitRPS, err = getInt("SERVER_RATE_LIMIT_RPS", 1000)
-	add(err)
-	c.ServerRateLimitBurst, err = getInt("SERVER_RATE_LIMIT_BURST", 100)
-	add(err)
 
 	c.DBHost = getString("DB_HOST", "")
 	c.DBPort, err = getInt("DB_PORT", 5432)
@@ -99,25 +113,6 @@ func Load() (*Config, error) {
 	c.DBPoolMin, err = getInt("DB_POOL_MIN", 2)
 	add(err)
 	c.DBPoolMax, err = getInt("DB_POOL_MAX", 10)
-	add(err)
-
-	c.ObjectStoreBucket = getString("OBJECT_STORE_BUCKET", "")
-	c.ObjectStoreRegion = getString("OBJECT_STORE_REGION", "")
-	c.ObjectStoreEndpoint = getString("OBJECT_STORE_ENDPOINT", "")
-	c.ObjectStoreAccessKeyID = getString("OBJECT_STORE_ACCESS_KEY_ID", "")
-	c.ObjectStoreSecretAccessKey = getString("OBJECT_STORE_SECRET_ACCESS_KEY", "")
-	c.ObjectStorePresignExpiry, err = getDuration("OBJECT_STORE_PRESIGN_EXPIRY", time.Hour)
-	add(err)
-	c.ObjectStoreID = getString("OPENTAMS_OBJECT_STORE_ID", "default")
-	c.StorageBackendProvider = getString("STORAGE_BACKEND_PROVIDER", "")
-	c.StorageBackendProduct = getString("STORAGE_BACKEND_PRODUCT", "s3")
-
-	c.AuthExternalIssuerURL = getString("AUTH_EXTERNAL_ISSUER_URL", "")
-	c.AuthExternalAudience = getString("AUTH_EXTERNAL_AUDIENCE", "")
-	c.AuthInternalIssuerURL = getString("AUTH_INTERNAL_ISSUER_URL", "")
-	c.AuthInternalAudience = getString("AUTH_INTERNAL_AUDIENCE", "")
-	c.AuthInternalAllowedSubjects = getStringSlice("AUTH_INTERNAL_ALLOWED_SUBJECTS")
-	c.AuthJWKSTTL, err = getDuration("AUTH_JWKS_TTL", 15*time.Minute)
 	add(err)
 
 	c.AppEnv, err = getEnum("APP_ENV", "production", []string{"production", "development"})
@@ -137,143 +132,157 @@ func Load() (*Config, error) {
 		[]string{"disable", "allow", "prefer", "require", "verify-ca", "verify-full"})
 	add(err)
 
-	c.IdempotencyKeyTTL, err = getDuration("IDEMPOTENCY_KEY_TTL", time.Hour)
-	add(err)
-	c.IdempotencyStaleThreshold, err = getDuration("IDEMPOTENCY_STALE_THRESHOLD", 60*time.Second)
-	add(err)
-	c.IdempotencyReaperInterval, err = getDuration("IDEMPOTENCY_REAPER_INTERVAL", time.Minute)
-	add(err)
-
-	c.GCPollInterval, err = getDuration("GC_POLL_INTERVAL", 15*time.Minute)
-	add(err)
-	c.GCBatchSize, err = getInt("GC_BATCH_SIZE", 1000)
-	add(err)
-	c.GCAllocationGrace, err = getDuration("GC_ALLOCATION_GRACE", 5*time.Minute)
-	add(err)
-
-	// Required fields
 	if c.DBHost == "" {
-		errs = append(errs, errors.New("DB_HOST is required"))
+		fail("DB_HOST is required")
 	}
 	if c.DBName == "" {
-		errs = append(errs, errors.New("DB_NAME is required"))
+		fail("DB_NAME is required")
 	}
 	if c.DBUser == "" {
-		errs = append(errs, errors.New("DB_USER is required"))
+		fail("DB_USER is required")
 	}
 	if c.DBPassword == "" {
-		errs = append(errs, errors.New("DB_PASSWORD is required"))
-	}
-	if c.ObjectStoreBucket == "" {
-		errs = append(errs, errors.New("OBJECT_STORE_BUCKET is required"))
-	}
-	if c.ObjectStoreRegion == "" {
-		errs = append(errs, errors.New("OBJECT_STORE_REGION is required"))
-	}
-	if c.StorageBackendProvider == "" {
-		errs = append(errs, errors.New("STORAGE_BACKEND_PROVIDER is required"))
-	}
-
-	// External auth: required in production. The external issuer authenticates
-	// human/API clients and is the primary authentication surface. AppEnv default
-	// is "production", so guard on non-development.
-	if c.AppEnv != "development" {
-		if c.AuthExternalIssuerURL == "" {
-			errs = append(errs, errors.New("AUTH_EXTERNAL_ISSUER_URL is required in production"))
-		}
-		if c.AuthExternalAudience == "" {
-			errs = append(errs, errors.New("AUTH_EXTERNAL_AUDIENCE is required in production"))
-		}
-	}
-
-	// Internal auth: optional. When configured, it accepts service-to-service
-	// JWTs from a second issuer (e.g. Kubernetes ServiceAccount tokens, an M2M
-	// IdP). Plain Docker / VM deployments often have no separate internal
-	// issuer — clients authenticate via the external IdP regardless of network
-	// origin. Both-or-neither: if exactly one of the two fields is set, that
-	// is a misconfiguration.
-	if (c.AuthInternalIssuerURL == "") != (c.AuthInternalAudience == "") {
-		if c.AuthInternalIssuerURL == "" {
-			errs = append(errs, errors.New("AUTH_INTERNAL_ISSUER_URL is required when AUTH_INTERNAL_AUDIENCE is set"))
-		} else {
-			errs = append(errs, errors.New("AUTH_INTERNAL_AUDIENCE is required when AUTH_INTERNAL_ISSUER_URL is set"))
-		}
-	}
-	// When the internal issuer is enabled, an explicit subject allowlist is
-	// mandatory: it fails closed so a misconfiguration can never grant every
-	// internal-issuer token blanket access.
-	if c.AuthInternalIssuerURL != "" && len(c.AuthInternalAllowedSubjects) == 0 {
-		errs = append(errs, errors.New("AUTH_INTERNAL_ALLOWED_SUBJECTS is required when AUTH_INTERNAL_ISSUER_URL is set"))
-	}
-
-	// Port ranges
-	if c.ServerPort < 1 || c.ServerPort > 65535 {
-		errs = append(errs, fmt.Errorf("SERVER_PORT: %d is not a valid port (1–65535)", c.ServerPort))
+		fail("DB_PASSWORD is required")
 	}
 	if c.DBPort < 1 || c.DBPort > 65535 {
-		errs = append(errs, fmt.Errorf("DB_PORT: %d is not a valid port (1–65535)", c.DBPort))
+		fail("DB_PORT: %d is not a valid port (1–65535)", c.DBPort)
 	}
-
-	// Idempotency timing must be positive; cross-coupling with server WriteTimeout
-	// is enforced at runtime startup (we cannot import server here without a cycle).
-	if c.IdempotencyKeyTTL <= 0 {
-		errs = append(errs, fmt.Errorf("IDEMPOTENCY_KEY_TTL must be positive, got %v", c.IdempotencyKeyTTL))
-	}
-	if c.IdempotencyStaleThreshold <= 0 {
-		errs = append(errs, fmt.Errorf("IDEMPOTENCY_STALE_THRESHOLD must be positive, got %v", c.IdempotencyStaleThreshold))
-	}
-	if c.IdempotencyReaperInterval <= 0 {
-		errs = append(errs, fmt.Errorf("IDEMPOTENCY_REAPER_INTERVAL must be positive, got %v", c.IdempotencyReaperInterval))
-	}
-	if c.IdempotencyStaleThreshold >= c.IdempotencyKeyTTL {
-		errs = append(errs, fmt.Errorf("IDEMPOTENCY_STALE_THRESHOLD (%v) must be less than IDEMPOTENCY_KEY_TTL (%v)",
-			c.IdempotencyStaleThreshold, c.IdempotencyKeyTTL))
-	}
-
-	// Upstream TAMS requires min_object_timeout of 300:0 or more (BR-GC-09).
-	if c.ObjectStorePresignExpiry < 300*time.Second {
-		errs = append(errs, fmt.Errorf("OBJECT_STORE_PRESIGN_EXPIRY: must be at least 300s, got %v", c.ObjectStorePresignExpiry))
-	}
-
-	if c.GCPollInterval <= 0 {
-		errs = append(errs, fmt.Errorf("GC_POLL_INTERVAL: must be positive, got %v", c.GCPollInterval))
-	}
-	if c.GCBatchSize < 1 || c.GCBatchSize > 1000 {
-		errs = append(errs, fmt.Errorf("GC_BATCH_SIZE: must be between 1 and 1000, got %d", c.GCBatchSize))
-	}
-	if c.GCAllocationGrace < 0 {
-		errs = append(errs, fmt.Errorf("GC_ALLOCATION_GRACE: must not be negative, got %v", c.GCAllocationGrace))
-	}
-
 	// Pool sizing — bounded above so the pgxpool int32 cast in
-	// cmd/opentams/serve.go is safe (G115 mitigation). 100k is far
+	// cmd/opentams/setup.go is safe (G115 mitigation). 100k is far
 	// above any reasonable production deployment and well below
 	// MaxInt32.
 	if c.DBPoolMin < 1 {
-		errs = append(errs, fmt.Errorf("DB_POOL_MIN must be at least 1, got %d", c.DBPoolMin))
+		fail("DB_POOL_MIN must be at least 1, got %d", c.DBPoolMin)
 	}
 	if c.DBPoolMin >= c.DBPoolMax {
-		errs = append(errs, fmt.Errorf("DB_POOL_MIN (%d) must be less than DB_POOL_MAX (%d)", c.DBPoolMin, c.DBPoolMax))
+		fail("DB_POOL_MIN (%d) must be less than DB_POOL_MAX (%d)", c.DBPoolMin, c.DBPoolMax)
 	}
 	if c.DBPoolMax > 100_000 {
-		errs = append(errs, fmt.Errorf("DB_POOL_MAX must not exceed 100000, got %d", c.DBPoolMax))
+		fail("DB_POOL_MAX must not exceed 100000, got %d", c.DBPoolMax)
 	}
 
-	// Object store key pair must be set together
-	if (c.ObjectStoreAccessKeyID == "") != (c.ObjectStoreSecretAccessKey == "") {
-		if c.ObjectStoreAccessKeyID == "" {
-			errs = append(errs, errors.New("OBJECT_STORE_ACCESS_KEY_ID is required when OBJECT_STORE_SECRET_ACCESS_KEY is set"))
-		} else {
-			errs = append(errs, errors.New("OBJECT_STORE_SECRET_ACCESS_KEY is required when OBJECT_STORE_ACCESS_KEY_ID is set"))
+	if serve || gc {
+		c.ServerPort, err = getInt("SERVER_PORT", 8080)
+		add(err)
+		c.ServerGracefulShutdownPeriod, err = getDuration("SERVER_GRACEFUL_SHUTDOWN_PERIOD", 30*time.Second)
+		add(err)
+		if c.ServerPort < 1 || c.ServerPort > 65535 {
+			fail("SERVER_PORT: %d is not a valid port (1–65535)", c.ServerPort)
+		}
+
+		c.ObjectStoreBucket = getString("OBJECT_STORE_BUCKET", "")
+		c.ObjectStoreRegion = getString("OBJECT_STORE_REGION", "")
+		c.ObjectStoreEndpoint = getString("OBJECT_STORE_ENDPOINT", "")
+		c.ObjectStoreAccessKeyID = getString("OBJECT_STORE_ACCESS_KEY_ID", "")
+		c.ObjectStoreSecretAccessKey = getString("OBJECT_STORE_SECRET_ACCESS_KEY", "")
+		c.ObjectStorePresignExpiry, err = getDuration("OBJECT_STORE_PRESIGN_EXPIRY", time.Hour)
+		add(err)
+		c.ObjectStoreID = getString("OPENTAMS_OBJECT_STORE_ID", "default")
+		c.StorageBackendProvider = getString("STORAGE_BACKEND_PROVIDER", "")
+		c.StorageBackendProduct = getString("STORAGE_BACKEND_PRODUCT", "s3")
+
+		if c.ObjectStoreBucket == "" {
+			fail("OBJECT_STORE_BUCKET is required")
+		}
+		if c.ObjectStoreRegion == "" {
+			fail("OBJECT_STORE_REGION is required")
+		}
+		if c.StorageBackendProvider == "" {
+			fail("STORAGE_BACKEND_PROVIDER is required")
+		}
+		// Upstream TAMS requires min_object_timeout of 300:0 or more (BR-GC-09).
+		if c.ObjectStorePresignExpiry < 300*time.Second {
+			fail("OBJECT_STORE_PRESIGN_EXPIRY: must be at least 300s, got %v", c.ObjectStorePresignExpiry)
+		}
+		// Object store key pair must be set together
+		if (c.ObjectStoreAccessKeyID == "") != (c.ObjectStoreSecretAccessKey == "") {
+			if c.ObjectStoreAccessKeyID == "" {
+				fail("OBJECT_STORE_ACCESS_KEY_ID is required when OBJECT_STORE_SECRET_ACCESS_KEY is set")
+			} else {
+				fail("OBJECT_STORE_SECRET_ACCESS_KEY is required when OBJECT_STORE_ACCESS_KEY_ID is set")
+			}
 		}
 	}
 
-	// TLS cert+key must be set together
-	if (c.ServerTLSCertFile == "") != (c.ServerTLSKeyFile == "") {
-		if c.ServerTLSCertFile == "" {
-			errs = append(errs, errors.New("SERVER_TLS_CERT_FILE is required when SERVER_TLS_KEY_FILE is set"))
-		} else {
-			errs = append(errs, errors.New("SERVER_TLS_KEY_FILE is required when SERVER_TLS_CERT_FILE is set"))
+	if serve {
+		c.ServerTLSCertFile = getString("SERVER_TLS_CERT_FILE", "")
+		c.ServerTLSKeyFile = getString("SERVER_TLS_KEY_FILE", "")
+		c.ServerRateLimitRPS, err = getInt("SERVER_RATE_LIMIT_RPS", 1000)
+		add(err)
+		c.ServerRateLimitBurst, err = getInt("SERVER_RATE_LIMIT_BURST", 100)
+		add(err)
+		// TLS cert+key must be set together
+		if (c.ServerTLSCertFile == "") != (c.ServerTLSKeyFile == "") {
+			if c.ServerTLSCertFile == "" {
+				fail("SERVER_TLS_CERT_FILE is required when SERVER_TLS_KEY_FILE is set")
+			} else {
+				fail("SERVER_TLS_KEY_FILE is required when SERVER_TLS_CERT_FILE is set")
+			}
+		}
+
+		c.IdempotencyKeyTTL, err = getDuration("IDEMPOTENCY_KEY_TTL", time.Hour)
+		add(err)
+		c.IdempotencyStaleThreshold, err = getDuration("IDEMPOTENCY_STALE_THRESHOLD", 60*time.Second)
+		add(err)
+		c.IdempotencyReaperInterval, err = getDuration("IDEMPOTENCY_REAPER_INTERVAL", time.Minute)
+		add(err)
+		// Idempotency timing must be positive; cross-coupling with server WriteTimeout
+		// is enforced at runtime startup (we cannot import server here without a cycle).
+		if c.IdempotencyKeyTTL <= 0 {
+			fail("IDEMPOTENCY_KEY_TTL must be positive, got %v", c.IdempotencyKeyTTL)
+		}
+		if c.IdempotencyStaleThreshold <= 0 {
+			fail("IDEMPOTENCY_STALE_THRESHOLD must be positive, got %v", c.IdempotencyStaleThreshold)
+		}
+		if c.IdempotencyReaperInterval <= 0 {
+			fail("IDEMPOTENCY_REAPER_INTERVAL must be positive, got %v", c.IdempotencyReaperInterval)
+		}
+		if c.IdempotencyStaleThreshold >= c.IdempotencyKeyTTL {
+			fail("IDEMPOTENCY_STALE_THRESHOLD (%v) must be less than IDEMPOTENCY_KEY_TTL (%v)",
+				c.IdempotencyStaleThreshold, c.IdempotencyKeyTTL)
+		}
+
+		c.AuthExternalIssuerURL = getString("AUTH_EXTERNAL_ISSUER_URL", "")
+		c.AuthExternalAudience = getString("AUTH_EXTERNAL_AUDIENCE", "")
+		c.AuthJWKSTTL, err = getDuration("AUTH_JWKS_TTL", 15*time.Minute)
+		add(err)
+		if err == nil && (c.AuthJWKSTTL < minJWKSTTL || c.AuthJWKSTTL > maxJWKSTTL) {
+			fail("AUTH_JWKS_TTL: must be between 30s and 1h, got %s", c.AuthJWKSTTL)
+		}
+		// External auth: required in production. The external issuer authenticates
+		// human/API clients and is the primary authentication surface. AppEnv default
+		// is "production", so guard on non-development.
+		if c.AppEnv != "development" {
+			if c.AuthExternalIssuerURL == "" {
+				fail("AUTH_EXTERNAL_ISSUER_URL is required in production")
+			}
+			if c.AuthExternalAudience == "" {
+				fail("AUTH_EXTERNAL_AUDIENCE is required in production")
+			}
+		}
+		c.AuthIssuersFile = getString("AUTH_ISSUERS_FILE", "")
+		if c.AuthIssuersFile != "" {
+			issuers, err := loadIssuersFile(c.AuthIssuersFile, c.AuthExternalIssuerURL, c.AuthExternalAudience)
+			add(err)
+			c.AuthInternalIssuers = issuers
+		}
+	}
+
+	if gc {
+		c.GCPollInterval, err = getDuration("GC_POLL_INTERVAL", 15*time.Minute)
+		add(err)
+		c.GCBatchSize, err = getInt("GC_BATCH_SIZE", 1000)
+		add(err)
+		c.GCAllocationGrace, err = getDuration("GC_ALLOCATION_GRACE", 5*time.Minute)
+		add(err)
+		if c.GCPollInterval <= 0 {
+			fail("GC_POLL_INTERVAL: must be positive, got %v", c.GCPollInterval)
+		}
+		if c.GCBatchSize < 1 || c.GCBatchSize > 1000 {
+			fail("GC_BATCH_SIZE: must be between 1 and 1000, got %d", c.GCBatchSize)
+		}
+		if c.GCAllocationGrace < 0 {
+			fail("GC_ALLOCATION_GRACE: must not be negative, got %v", c.GCAllocationGrace)
 		}
 	}
 
@@ -298,22 +307,6 @@ func getString(key, def string) string {
 		return v
 	}
 	return def
-}
-
-// getStringSlice parses a comma-separated env var into a slice, trimming
-// whitespace and dropping empty entries. Returns nil when unset or all-empty.
-func getStringSlice(key string) []string {
-	v := os.Getenv(key)
-	if v == "" {
-		return nil
-	}
-	var out []string
-	for _, part := range strings.Split(v, ",") {
-		if s := strings.TrimSpace(part); s != "" {
-			out = append(out, s)
-		}
-	}
-	return out
 }
 
 func getInt(key string, def int) (int, error) {

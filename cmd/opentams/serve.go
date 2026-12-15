@@ -53,7 +53,7 @@ Run 'opentams migrate' before the first start to apply the database schema.`,
 }
 
 func serve(ctx context.Context) error {
-	cfg, err := loadConfig()
+	cfg, err := loadConfig(config.ProcessServe)
 	if err != nil {
 		return err
 	}
@@ -62,6 +62,7 @@ func serve(ctx context.Context) error {
 	defer log.Sync() //nolint:errcheck // process is exiting; an unflushed final-log error is not actionable.
 
 	log.Info("opentams starting", zap.Any("config", cfg.Redacted()))
+	logInternalIssuers(log, cfg)
 
 	// SIGHUP: reload LOG_LEVEL from environment without restart.
 	sighupCh := make(chan os.Signal, 1)
@@ -259,6 +260,29 @@ func runIdempotencyReaper(
 	}
 }
 
+// logInternalIssuers writes the result of loading the issuers file (BR-MIA-06).
+// It logs neither the allowed subjects nor the audiences.
+func logInternalIssuers(log *zap.Logger, cfg *config.Config) {
+	if cfg.AuthIssuersFile == "" {
+		log.Info("internal issuers: none configured")
+		return
+	}
+	type issuerInfo struct {
+		Name      string `json:"name"`
+		IssuerURL string `json:"issuerURL"`
+	}
+	issuers := make([]issuerInfo, 0, len(cfg.AuthInternalIssuers))
+	for _, ii := range cfg.AuthInternalIssuers {
+		issuers = append(issuers, issuerInfo{Name: ii.Name, IssuerURL: ii.IssuerURL})
+	}
+	log.Info("internal issuers loaded",
+		zap.String("path", cfg.AuthIssuersFile),
+		zap.Int("count", len(issuers)),
+		zap.Any("issuers", issuers))
+}
+
+// buildAuth registers the external issuer under the name "external", then
+// each internal issuer of the issuers file in file sequence (BR-MIA-24).
 func buildAuth(cfg *config.Config) (auth.Provider, error) {
 	if cfg.AppEnv == "development" {
 		return &auth.DevProvider{}, nil
@@ -272,17 +296,17 @@ func buildAuth(cfg *config.Config) (auth.Provider, error) {
 		ExternalAudience:  cfg.AuthExternalAudience,
 		CacheTTL:          cfg.AuthJWKSTTL,
 	}
-	if cfg.AuthInternalIssuerURL != "" {
-		intURL, err := url.Parse(cfg.AuthInternalIssuerURL)
+	for _, ii := range cfg.AuthInternalIssuers {
+		u, err := url.Parse(ii.IssuerURL)
 		if err != nil {
-			return nil, fmt.Errorf("parse internal issuer URL: %w", err)
+			return nil, fmt.Errorf("parse internal issuer URL %q: %w", ii.Name, err)
 		}
-		authCfg.Internal = []auth.InternalIssuer{{
-			Name:            "internal",
-			IssuerURL:       intURL,
-			Audience:        cfg.AuthInternalAudience,
-			AllowedSubjects: cfg.AuthInternalAllowedSubjects,
-		}}
+		authCfg.Internal = append(authCfg.Internal, auth.InternalIssuer{
+			Name:            ii.Name,
+			IssuerURL:       u,
+			Audience:        ii.Audience,
+			AllowedSubjects: ii.AllowedSubjects,
+		})
 	}
 	p, err := auth.NewJWTProvider(authCfg)
 	if err != nil {
