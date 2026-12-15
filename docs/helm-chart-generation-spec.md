@@ -460,7 +460,7 @@ volumes:
     projected:
       sources:
         - serviceAccountToken:
-            audience: <auth.internal.audience>   # MUST equal the audience of the entry in auth.internal.issuers
+            audience: <audience of the entry>   # MUST equal the audience of the entry in auth.internal.issuers
             expirationSeconds: 3600
             path: token
 # container mounts it at /var/run/secrets/tokens

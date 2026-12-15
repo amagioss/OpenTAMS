@@ -63,7 +63,7 @@ Schema migrations are applied via `opentams migrate up` (or [`golang-migrate`](h
 
 | Variable | Default | Required | Description |
 |---|---|---|---|
-| `AUTH_EXTERNAL_ISSUER_URL` | (empty) | **Yes (prod only)** | OIDC issuer URL for end-user / partner traffic. OpenTAMS fetches `<issuer>/.well-known/openid-configuration` and the JWKS in the background at startup, then refreshes JWKS periodically. A request that arrives before the first fetch completes waits at most 2 s for it. Optional in `APP_ENV=development` (the dev provider stands in). |
+| `AUTH_EXTERNAL_ISSUER_URL` | (empty) | **Yes (prod only)** | OIDC issuer URL for end-user / partner traffic. OpenTAMS fetches `<issuer>/.well-known/openid-configuration` and the JWKS in the background at startup. There is no refresh timer: a request starts the next fetch when the keys are due (after 80% of `AUTH_JWKS_TTL`) or when the token has an unknown `kid`. A request that arrives before the first fetch completes waits at most 2 s for it. Optional in `APP_ENV=development` (the dev provider stands in). |
 | `AUTH_EXTERNAL_AUDIENCE` | (empty) | **Yes (prod only)** | Audience claim required on incoming JWTs. Tokens with a non-matching `aud` are rejected. Optional in `development`. |
 | `AUTH_ISSUERS_FILE` | (empty) | No | Path of a YAML file that lists the internal (service-to-service) issuers. Only `serve` reads it. If unset, there are no internal issuers and only the external issuer authenticates callers. See [Internal issuers file](#internal-issuers-file). |
 | `AUTH_JWKS_TTL` | `15m` | No | How long the keys of an issuer stay fresh. Must be from `30s` to `1h`; a value outside this range is a startup error. It is also the longest time that the server trusts a key after the IdP removes it (4 x TTL during an IdP outage). The keys are also fetched again on an unknown `kid`, at most once each 30 s for each issuer. |
@@ -174,7 +174,7 @@ internal:
 Rules:
 
 1. The list has at least one entry.
-2. `name` is a DNS label: 1 to 63 characters from `a-z`, `0-9` and `-`, starting and ending with a letter or digit. Names are unique. `external` is reserved for the external issuer: an entry with this name stops the server at startup.
+2. `name` is a DNS label: 1 to 63 characters from `a-z`, `0-9` and `-`, starting and ending with a letter or digit. Names are unique. `external` is reserved for the external issuer. If `APP_ENV` is not `development`, an entry with this name stops the server at startup. In `development` the dev provider replaces JWT validation, so the server does not examine the name.
 3. `issuerURL` is an absolute `http` or `https` URL with no query and no fragment. Go must not change it when it parses it. `issuerURL` values are unique.
 4. `audience` is not empty.
 5. `allowedSubjects` has at least one item. No item is empty. The comparison is exact: case-sensitive, no wildcards.
