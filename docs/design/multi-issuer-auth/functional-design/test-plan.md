@@ -716,8 +716,8 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 - Rules: BR-MIA-62.
 
 **TC-MIA-133: A provider error that is not a `Failure`.** Unit.
-- Given: stub returns `errors.New("x")`.
-- Then: 401 `unauthorized`, detail `token is not valid`, counter `{issuer="_unmatched",outcome="invalid"}`, log `auth_failure = invalid`.
+- Given: rows: stub returns `errors.New("x")`; stub returns `apperror.New(apperror.ErrForbidden, "x")`; stub returns `&auth.Failure{Outcome: auth.OutcomeKeysUnavailable, Issuer: "a", RetryAfter: 5 * time.Second}` with a nil `AppErr`.
+- Then: each row gives 401 `unauthorized`, detail `token is not valid`, counter `{issuer="_unmatched",outcome="invalid"}`, log `auth_failure = invalid`, and no `Retry-After` header. The row with a nil `AppErr` does not panic.
 - Rules: BR-MIA-61.
 
 **TC-MIA-134: The 403 body from a real provider.** Unit.

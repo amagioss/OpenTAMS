@@ -247,6 +247,9 @@ func Test_TC_MIA_133_ErrorThatIsNotAFailure(t *testing.T) {
 	errs := map[string]error{
 		"plain error": errors.New("x"),
 		"app error":   apperror.New(apperror.ErrForbidden, "x"),
+		"failure without AppErr": &auth.Failure{
+			Outcome: auth.OutcomeKeysUnavailable, Issuer: "a", RetryAfter: 5 * time.Second,
+		},
 	}
 	for name, e := range errs {
 		t.Run(name, func(t *testing.T) {
@@ -260,6 +263,7 @@ func Test_TC_MIA_133_ErrorThatIsNotAFailure(t *testing.T) {
 			assert.Equal(t, "token is not valid", p.Detail)
 			assert.Equal(t, map[string]float64{"_unmatched|invalid": 1}, r.counts(t))
 			assert.Equal(t, map[string]any{"auth_failure": "invalid"}, authFields(r.accessLog(t)))
+			assert.Empty(t, w.Header().Get("Retry-After"))
 		})
 	}
 }

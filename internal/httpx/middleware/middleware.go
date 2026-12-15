@@ -40,7 +40,7 @@ func Auth(provider auth.Provider, m *auth.Metrics) gin.HandlerFunc {
 		principal, err := provider.Authenticate(c.Request.Context(), token)
 		if err != nil {
 			var f *auth.Failure
-			if !errors.As(err, &f) {
+			if !errors.As(err, &f) || f.AppErr == nil {
 				f = &auth.Failure{
 					Outcome: auth.OutcomeInvalid,
 					AppErr:  apperror.New(apperror.ErrUnauthorized, "token is not valid"),

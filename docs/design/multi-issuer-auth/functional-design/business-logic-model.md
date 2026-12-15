@@ -553,7 +553,7 @@ func (m *Metrics) Observe(issuer string, outcome Outcome) // nil receiver: no-op
 1. Read the bearer token as today. If missing: `m.Observe("", "missing_token")`, `httplog.AddFields(ctx, zap.String("auth_failure", "missing_token"))`, the current 401, abort.
 2. `p, err := provider.Authenticate(ctx, token)`.
 3. If `err != nil`:
-   1. `var f *auth.Failure`. If `errors.As(err, &f)`, use `f`. Else use `&auth.Failure{Outcome: "invalid", AppErr: apperror.New(apperror.ErrUnauthorized, "token is not valid")}`.
+   1. `var f *auth.Failure`. If `errors.As(err, &f)` and `f.AppErr != nil`, use `f`. Else (also for a `*auth.Failure` with a nil `AppErr`) use `&auth.Failure{Outcome: "invalid", AppErr: apperror.New(apperror.ErrUnauthorized, "token is not valid")}`.
    2. If `f.Outcome == "keys_unavailable"`, `c.Header("Retry-After", strconv.Itoa(int(f.RetryAfter / time.Second)))`.
    3. `m.Observe(f.Issuer, f.Outcome)`.
    4. Log fields: `auth_failure`, and for `not_allowed` also `auth_subject` (`f.Subject`) and `auth_issuer` (`f.Issuer`).

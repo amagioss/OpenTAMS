@@ -395,7 +395,7 @@ After `buildAuth`, `opentams serve` calls `Prefetch` on the provider. `Prefetch`
 If the `Authorization` header is absent, does not start with `Bearer `, or has an empty token, the middleware returns 401 `unauthorized` with the current detail text. The outcome is `missing_token`. The middleware does not call the provider.
 
 ### BR-MIA-61: The middleware sends the error of the provider
-If the provider returns an error, the middleware puts the `*apperror.AppError` of that error on the gin context, without a change. Thus 403 `forbidden`, 401 `token-expired`, and 503 `dependency-unavailable` get to the client.
+If the provider returns an error, the middleware puts the `*apperror.AppError` of that error on the gin context, without a change. Thus 403 `forbidden`, 401 `token-expired`, and 503 `dependency-unavailable` get to the client. If the error is not an `*auth.Failure`, or is an `*auth.Failure` with a nil `AppErr`, the middleware sends 401 `unauthorized` "token is not valid" with the outcome `invalid` and the issuer label `_unmatched`.
 
 This rule corrects a bug: today the middleware replaces each provider error with 401 `unauthorized` "authentication failed" (`internal/httpx/middleware/middleware.go:35-38`). That bug contradicts ADR-0029.
 
