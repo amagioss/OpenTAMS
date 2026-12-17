@@ -170,7 +170,6 @@ func buildAuth(cfg *config.Config, log *zap.Logger, reg prometheus.Registerer) (
 |---|---|
 | `jwtauth.go` | Public types, `New`, `NewWithOptions`, `Validate`, `Prefetch` |
 | `options.go` | `Option`, `WithCacheTTL`, `WithHTTPClient`, `WithLogger`, `WithMetrics`, defaults |
-| `token.go` | `parseUnverified` (section 4.4) |
 | `keycache.go` | `keyCache`, `snapshot`, `keys`, `trigger`, `refresh`, `fetchKeys`, `publish` |
 | `transport.go` | `bodyLimitTransport` (section 4.8) |
 | `metrics.go` | The three metrics of BR-MIA-77 |
@@ -178,7 +177,7 @@ func buildAuth(cfg *config.Config, log *zap.Logger, reg prometheus.Registerer) (
 | `example_test.go` | `ExampleNewWithOptions` |
 | `export_test.go` | Test hooks (section 4.10) |
 
-Remove `newValidatorFn` (`jwtauth.go:69-72` today) and `namedValidator`. Keep the unexported interface `tokenValidator` (`ValidateToken(ctx, string) (any, error)`). Tests use the fake IdP (section 7), not a stub validator. Only the internal test TC-MIA-192 wraps `issuer.validator` to count the calls.
+Remove `newValidatorFn` (`jwtauth.go:69-72` today), `namedValidator`, and the unexported interface `tokenValidator`. Tests use the fake IdP (section 7), not a stub validator. Only the internal test TC-MIA-192 wraps the field `issuer.verify` (`func([]byte, jwk.Set) error`) to count the signature checks.
 
 ### 4.2 Types
 
@@ -190,10 +189,11 @@ type MultiIssuerValidator struct {
 }
 
 type issuer struct {
-	cfg       IssuerConfig
-	alg       string               // "RS256" if cfg.Algorithm == ""
-	validator tokenValidator       // *validator.Validator of github.com/auth0/go-jwt-middleware/v3
-	cache     *keyCache
+	cfg    IssuerConfig
+	alg    jwa.SignatureAlgorithm         // RS256 if cfg.Algorithm == ""
+	url    string                         // cfg.IssuerURL.String()
+	verify func([]byte, jwk.Set) error    // verifySignature; TC-MIA-192 wraps it
+	cache  *keyCache
 }
 
 type snapshot struct {
@@ -242,52 +242,47 @@ Make the times of a snapshot only from `c.now()` and `Add`. Do not store the res
 2. If `WithMetrics` was given, register the metrics. Make the gauge series of each issuer, and the `jwks_fetch_total` series of each issuer for `success`, `error`, and `panic`, with the value 0 (BR-MIA-77).
 3. Make the HTTP client: the given client or `&http.Client{}`. Copy the client struct, and set its `Transport` to `bodyLimitTransport{base: <the transport of the client, or a clone of http.DefaultTransport>, limit: 1 << 20}`.
 4. For each `IssuerConfig`, in sequence:
-   1. Examine `Name` (not empty, not a duplicate), `IssuerURL` (not nil), and `Algorithm` (BR-MIA-35). Return the errors of interface specification section 8.3.
+   1. Examine `Name` (not empty, not a duplicate), `IssuerURL` (not nil, not empty), `Audience` (at least one value, no empty value), and `Algorithm` (BR-MIA-35). Return the errors of interface specification section 8.3.
    2. `prov, err := jwks.NewProvider(jwks.WithIssuerURL(cfg.IssuerURL), jwks.WithCustomClient(client))`.
-   3. One validator for this issuer only (BR-MIA-39). Do not share a validator between issuers. `v, err := validator.New(validator.WithKeyFunc(keySetFromContext), validator.WithAlgorithm(validator.SignatureAlgorithm(alg)), validator.WithIssuer(cfg.IssuerURL.String()), validator.WithAudiences(cfg.Audience))`.
+   3. Keep the values of this issuer in its `issuer` value: the `jwa.SignatureAlgorithm` of `Algorithm`, `IssuerURL.String()`, and `Audience` (BR-MIA-39). Set `verify` to `verifySignature`.
    4. Make the `keyCache` with `fetch: prov.KeyFunc`.
    5. Append to `ordered` and to `byURL[cfg.IssuerURL.String()]`.
 
 `New(ttl, issuers...)` calls `NewWithOptions(issuers, WithCacheTTL(ttl))`.
 
-### 4.4 `parseUnverified`
+### 4.4 The parse of the token
 
-```go
-type tokenInfo struct {
-	alg, kid string
-	hasKID   bool
-	iss      string
-	exp      time.Time
-	hasExp   bool
-}
+`Validate` parses the token one time with jwx (BR-MIA-30):
 
-func parseUnverified(raw string) (tokenInfo, error)
-```
+1. `msg, err := jws.Parse([]byte(raw), jws.WithCompact())`. If `err != nil`, return `malformed`.
+2. `claims := jwt.New()`, then `json.Unmarshal(msg.Payload(), claims)`. If `err != nil`, return `malformed`. Do not use `jwt.Parse` on the payload (tech-stack decisions, section 1a).
+3. The header is `msg.Signatures()[0].ProtectedHeaders()`. A compact JWS has exactly one signature.
 
-1. `parts := strings.Split(raw, ".")`. If `len(parts) != 3`, return an error.
-2. Decode `parts[0]` and `parts[1]` with `base64.RawURLEncoding`. If one fails, return an error.
-3. `json.Unmarshal` each into `map[string]json.RawMessage`. If one fails, or a map is nil (the JSON was `null`), return an error.
-4. Header: for `alg` and `kid`, if the key is present, unmarshal into a `string`. If the value is `null`, or the unmarshal fails, return an error. (`json.Unmarshal` accepts `null` for a `string` and does not change it, so the code checks for `null` first.) `hasKID` is true if the key `kid` is present.
-5. Payload: same for `iss`. For `exp`, if present, unmarshal into `float64`. If the value is `null`, or the unmarshal fails, set `hasExp = false` (jwx rejects the token later as `invalid`). Else `exp = time.Unix(int64(v), 0)`.
-
-Each returned error gives the class `malformed`. The function does not verify a signature.
+The parse does not verify a signature. jwx decides which values it refuses. The tech-stack decisions, section 1a, list the edge cases.
 
 ### 4.5 `Validate`
 
 ```go
-func (m *MultiIssuerValidator) Validate(ctx context.Context, raw string) (*ValidatedToken, error) {
-	ti, err := parseUnverified(raw)
+func (m *MultiIssuerValidator) Validate(ctx context.Context, rawToken string) (*ValidatedToken, error) {
+	raw := []byte(rawToken)
+	msg, err := jws.Parse(raw, jws.WithCompact())
 	if err != nil {
 		return nil, &ValidationError{Code: ErrMalformed}
 	}
-	cands := m.byURL[ti.iss]
-	if ti.iss == "" || len(cands) == 0 {
+	claims := jwt.New()
+	if err := json.Unmarshal(msg.Payload(), claims); err != nil {
+		return nil, &ValidationError{Code: ErrMalformed}
+	}
+	iss, _ := claims.Issuer()
+	cands := m.byURL[iss]
+	if iss == "" || len(cands) == 0 {
 		return nil, &ValidationError{Code: ErrNoMatch}
 	}
+	hdr := msg.Signatures()[0].ProtectedHeaders()
 	deadline := time.Now().Add(m.maxWait) // one wait deadline for all candidates (BR-MIA-51)
 	var worst *ValidationError
 	for _, is := range cands {
-		tok, verr := is.validate(ctx, raw, ti, deadline)
+		tok, verr := is.validate(ctx, raw, hdr, claims, deadline)
 		if verr == nil {
 			return tok, nil
 		}
@@ -299,29 +294,25 @@ func (m *MultiIssuerValidator) Validate(ctx context.Context, raw string) (*Valid
 
 `issuer.validate`:
 
-1. If `ti.alg != is.alg`, return `invalid` (BR-MIA-38).
-2. `set, verr := is.cache.keys(ctx, ti.kid, ti.hasKID, deadline)` (section 4.6). If `verr != nil`, return it (`keys_unavailable` or `unknown_kid`).
-3. `res, err := is.validator.ValidateToken(context.WithValue(ctx, keySetKey{}, set), raw)`.
-4. If `err != nil`: if `ti.hasExp && time.Now().After(ti.exp)`, return `expired`. Else return `invalid`. Use the real clock (`time.Now`), because jwx uses it too. The test clock of section 4.10 applies only to the cache.
-5. Else: `vc := res.(*validator.ValidatedClaims)`. Return `&ValidatedToken{Subject: vc.RegisteredClaims.Subject, MatchedIssuer: is.cfg.Name}`.
+1. If `hdr.Algorithm()` is absent or is not the algorithm of the issuer, return `invalid` (BR-MIA-38).
+2. `kid, hasKID := hdr.KeyID()`. `set, verr := is.cache.keys(ctx, kid, hasKID, deadline)` (section 4.6). If `verr != nil`, return it (`keys_unavailable` or `unknown_kid`).
+3. Examine the token (BR-MIA-39): `is.verify(raw, set)`, then `jwt.Validate(claims, jwt.WithIssuer(is.url))`, then the audience of the issuer.
+4. If step 3 fails: if `claims.Expiration()` is present and earlier than `time.Now()`, return `expired`. Else return `invalid`. Use the real clock (`time.Now`), because jwx uses it too. The test clock of section 4.10 applies only to the cache.
+5. Else: `sub, _ := claims.Subject()`. Return `&ValidatedToken{Subject: sub, MatchedIssuer: is.cfg.Name}`.
 
 Each `ValidationError` from step 1, 2, or 4 has `Issuer: is.cfg.Name`.
 
-The key function of the v3 validator:
+The signature check:
 
 ```go
-type keySetKey struct{}
-
-func keySetFromContext(ctx context.Context) (any, error) {
-	s, _ := ctx.Value(keySetKey{}).(jwk.Set)
-	if s == nil {
-		return nil, errNoKeySet
-	}
-	return s, nil
+func verifySignature(raw []byte, set jwk.Set) error {
+	_, err := jws.Verify(raw, jws.WithCompact(),
+		jws.WithKeySet(set, jws.WithUseDefault(true), jws.WithInferAlgorithmFromKey(true)))
+	return err
 }
 ```
 
-*Reason: the signature check then uses exactly the set that step 2 examined. A second `cur.Load()` in the key function can see a newer snapshot, and then the classification of step 2 and the result of step 3 can disagree.*
+*Reason: the signature check uses exactly the set that step 2 examined. A second `cur.Load()` can see a newer snapshot, and then the classification of step 2 and the result of step 3 can disagree.*
 
 ### 4.6 `keyCache.keys`
 

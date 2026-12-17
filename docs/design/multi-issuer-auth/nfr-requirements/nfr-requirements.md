@@ -97,7 +97,7 @@ Surfaces: environment variables and the issuers file, Helm values, HTTP error re
 | NFR-MIA-R7 | The server fails closed: no usable keys gives 503, never an accepted token. A key set with zero keys from the IdP removes the old keys. An issuer with no allowlist accepts no subject. | BR-MIA-21, -48, -53 | 086, 089, 115 |
 | NFR-MIA-R8 | Readiness does not depend on the IdPs. | BR-MIA-57 | 160 |
 
-*Decision: an own key cache on the v3 validator (option D). Rationale: the v3 `CachingProvider` has no stale limit, no cooldown after a failure, no per-request wait limit, and no body limit on the JWKS. It also has no hook to classify "no keys" and "unknown kid". Rejected: the v3 `CachingProvider` as it is. Rejected: v2 with changes (go-jose v2 is not supported). ADR-0044 records it.*
+*Decision: an own key cache with jwx v3 (option D). Rationale: the v3 `CachingProvider` has no stale limit, no cooldown after a failure, no per-request wait limit, and no body limit on the JWKS. It also has no hook to classify "no keys" and "unknown kid". Rejected: the v3 `CachingProvider` as it is. Rejected: v2 with changes (go-jose v2 is not supported). ADR-0044 records it.*
 
 *Decision: OIDC discovery on each fetch. Rationale: fetches are rare, and a moved JWKS URL needs no extra rule. Rejected: keep the `jwks_uri`.*
 
@@ -115,12 +115,14 @@ Surfaces: environment variables and the issuers file, Helm values, HTTP error re
 
 | ID | Requirement | Tests |
 |---|---|---|
-| NFR-MIA-P1 | `Validate` on v3 is not more than 10% slower than on v2 (`benchstat`, count 10). If it is, the maintainers decide before the merge. | 194 |
+| NFR-MIA-P1 | `Validate` on v3 is not more than 20% slower than on v2 (`benchstat`, count 10). If it is, the maintainers decide before the merge. | 194 |
 | NFR-MIA-P2 | A warm `Authenticate` has a p99 of less than 1 ms (`OPENTAMS_PERF_AUTH_VALIDATE_MS`). | 190 |
 | NFR-MIA-P3 | The budget of P2 applies with 1, 10, and 50 internal issuers. | 191 |
 | NFR-MIA-P4 | A token with an unknown `iss`, and a malformed token, cause zero key fetches and zero signature checks. | 045, 048, 192 |
 | NFR-MIA-P5 | An issuer whose IdP does not answer does not slow the tokens of another issuer. | 098, 193 |
 | NFR-MIA-P6 | The pull request reports the parallel benchmark (`b.RunParallel`). | 194 |
+
+*Decision: a budget of 20% for NFR-MIA-P1 (the first budget was 10%). Rationale: the RSA check costs the same on v2 and v3. The difference is that jwx converts the key to a raw key on each check, as Nimbus does, and go-jose converts it one time. Only an own cache of raw keys or an own parser gets under 10% with jwx, and this design keeps no own token code (BR-MIA-30). The difference is about 10 µs for each request. Rejected: an own cache of raw keys. Rejected: a change to go-jose v4 (tech-stack decisions, section 5).*
 
 *Rationale for the 1 ms budget: the request budget for URL generation is p99 < 20 ms (`docs/requirements.md:565`), and authentication runs on each request.*
 

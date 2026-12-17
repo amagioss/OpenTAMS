@@ -184,11 +184,13 @@ Each error from `JWTProvider.Authenticate` is an `*auth.Failure`. It carries the
 ## 4. Token routing and failure classes (`pkg/jwtauth`)
 
 ### BR-MIA-30: The validator routes a token by its `iss` claim
-Before it verifies a token, `Validate` reads the token without verification: the header (`alg`, `kid`) and the payload (`iss`, `exp`). It selects the candidate issuers: the configured issuers whose `IssuerURL.String()` is equal to `iss`. The comparison is exact. A trailing `/` is significant.
+Before it verifies a token, `Validate` parses the token one time with jwx v3, without verification. `jws.Parse` with `jws.WithCompact()` gives the header and the payload. The claims decoder of jwx (`json.Unmarshal` into `jwt.New()`) gives the claims. `Validate` then selects the candidate issuers: the configured issuers whose `IssuerURL.String()` is equal to the parsed `iss`. The comparison is exact. A trailing `/` is significant. The later steps use this parse and do not parse the claims again.
 
 `Validate` does no key work and no signature work for the other issuers. If no issuer is a candidate, `Validate` returns `ErrNoMatch` without a key fetch and without a signature check.
 
 *Decision: route by `iss` with a map. Rationale: the cost of a request does not increase with the number of issuers, and a slow IdP cannot delay the tokens of a different issuer. Rejected: try each issuer in sequence (today: a token for issuer k first goes through issuers 1 to k−1, and each of them can wait on a key fetch).*
+
+*Decision: parse one time with jwx, and select the keys from the parsed claims. This is the pattern of the jwx key-provider example (`docs/01-jwt.md` of jwx v3) and of Nimbus `JWTClaimsSetAwareJWSKeySelector`. Rationale: the project owns no token parser, and the claims are decoded one time. Rejected: an own pre-parse in front of the go-jwt-middleware v3 validator (the token is decoded five times, `Validate` is 38% slower than v2, and two parsers decide the edge cases). Rejected: `jwt.Parse` on the payload (it decodes the JSON one more time to guess the format, and it reads a payload with the members of a JWS JSON serialization as a nested JWS).*
 
 ### BR-MIA-31: Names are unique, and issuer URLs can repeat
 `jwtauth.New` and `jwtauth.NewWithOptions` return an error if two `IssuerConfig` values have the same `Name`. Multiple values can have the same `IssuerURL` (for example, the external issuer and an internal entry on one IdP with two audiences). Then each of them is a candidate for that `iss`, in registration sequence. The number of candidates for one `iss` has no limit. The rules of this design must not depend on a maximum number of candidates.
@@ -196,19 +198,19 @@ Before it verifies a token, `Validate` reads the token without verification: the
 ### BR-MIA-32: The validator puts each failure into one class
 | Class (`ErrCode`) | Condition |
 |---|---|
-| `malformed` | The token does not have three parts separated by `.`. Or the header or the payload is not base64url (no padding). Or the header or the payload is not a JSON object. Or `iss`, `kid`, or `alg` is present and is not a JSON string (`null` included). |
-| `no_match` | `iss` is absent or empty. Or no configured issuer has an `IssuerURL` equal to `iss`. |
+| `malformed` | `jws.Parse` with `jws.WithCompact()` refuses the token, or the claims decoder of jwx refuses the payload. For example: the token does not have three parts separated by `.`, a part is not base64url (no padding), the header or the payload is not a JSON object, or a registered header member (`alg`, `kid`, `typ`, and more) or a registered claim (`iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`) has a type that jwx does not accept. The tech-stack decisions, section 1a, list the cases with `null`. |
+| `no_match` | `iss` is absent, empty, or `null`. Or no configured issuer has an `IssuerURL` equal to `iss`. |
 | `keys_unavailable` | The token has candidates, and no candidate has usable keys after BR-MIA-51 and BR-MIA-53. |
 | `unknown_kid` | The token has a `kid`, a candidate has usable keys, and the `kid` is not in them after BR-MIA-53. |
-| `expired` | A candidate examined the token and rejected it, and the token has an `exp` claim that is a JSON number earlier than the current time. |
-| `invalid` | A candidate examined the token and rejected it for a different reason: signature, `aud`, `alg`, `nbf`, and more. |
+| `expired` | A candidate examined the token and rejected it, and the `exp` that jwx parsed is earlier than the current time. jwx reads `exp` from a JSON number, or from a string that contains a number or an RFC 3339 time. |
+| `invalid` | A candidate examined the token and rejected it for a different reason: signature, `aud`, `alg`, `nbf`, `iat`, and more. |
 
 The classes `malformed` and `no_match` never cause a key fetch.
 
 *Decision: separate `malformed` from `no_match`. Rationale: "the client sends something that is not a JWT" and "the token comes from an issuer that we do not have" have different owners. Envoy (`JwtBadFormat`, `JwtUnknownIssuer`) and go-jwt-middleware v3 (`token_malformed`, `invalid_issuer`) also separate them. Both put a token without `iss` with the issuer errors, and so does this rule. The client gets the same 401 for both (RFC 6750 `invalid_token`).*
 
 ### BR-MIA-33: `expired` applies only to a routed token
-`Validate` returns `ErrExpired` only if the token has a candidate, the candidate has usable keys, and the candidate rejected the token. The expiry test uses the `exp` claim of the unverified payload, as the current `isExpiredToken` does. A token with an unknown `iss` and a past `exp` gets `no_match`, not `expired`.
+`Validate` returns `ErrExpired` only if the token has a candidate, the candidate has usable keys, and the candidate rejected the token. The expiry test uses the `exp` of the parse of BR-MIA-30. The signature of the token is not valid at that time, and the result is only a class for the response and the metrics. A token with an unknown `iss` and a past `exp` gets `no_match`, not `expired`.
 
 ### BR-MIA-34: With multiple candidates, one result wins
 If a token has multiple candidates, `Validate` examines them in registration sequence and returns the first success. If no candidate succeeds, it returns the error of the highest class in this sequence: `keys_unavailable`, `unknown_kid`, `expired`, `invalid`. If two candidates have the same class, the error of the earlier candidate wins. Its `Issuer` field names that candidate.
@@ -240,16 +242,21 @@ The only callers in this repository are `internal/auth` and `cmd/opentams`, and 
 ### BR-MIA-38: A wrong `alg` is `invalid` before key work
 For each candidate, `Validate` compares the `alg` of the token header with the algorithm of the candidate (BR-MIA-35) before it reads the key cache. If `alg` is absent or different, the result for that candidate is `invalid`. That candidate does no key work, starts no fetch, and does no signature check.
 
-If `alg` is present and is not a JSON string (`null` included), the class is `malformed` (BR-MIA-32).
+If jwx refuses the `alg` member (for example `null`, a number, or an empty string), the class is `malformed` (BR-MIA-32).
 
-*Rationale: the v3 validator also rejects a wrong `alg` before it gets keys (`validator/validator.go:207-227`). Without this rule, the kid-miss step of the cache comes first, and a token with a wrong `alg` and a random `kid` can start a fetch.*
+*Rationale: without this rule, the kid-miss step of the cache comes first, and a token with a wrong `alg` and a random `kid` can start a fetch. The go-jwt-middleware v3 validator also rejects a wrong `alg` before it gets keys (`validator/validator.go:207-227`).*
 
 ### BR-MIA-39: Each issuer examines only its own audience and algorithm
 A token passes only if its `aud` contains an audience of the issuer that verifies it, and its `alg` is the algorithm of that issuer. The audience or the algorithm of a different configured issuer does not make the token valid.
 
-To obey this rule, `pkg/jwtauth` makes one v3 `validator.Validator` for each `IssuerConfig`, with `WithIssuer`, `WithAudiences`, and `WithAlgorithm` of that issuer only. The validators are made once, in the constructor, and all requests share them. A v3 validator does not change after `validator.New` (no field is set outside the option functions, `validator/validator.go:149-168`), so concurrent use is safe.
+To obey this rule, each candidate examines the token with the values of that issuer only:
 
-*Decision: one validator for each issuer. Rationale: the audience check of v3 compares the token `aud` with one flat list (`validator/validator.go:627-643`), and the algorithm check uses one flat list. One validator for all issuers (`WithIssuers`, `WithAudiences`, `WithAlgorithms`) thus accepts a token of issuer A with the audience of issuer B, and each algorithm for each issuer. Rejected: one shared validator (the model of the v3 `MultiIssuerProvider`). Rejected: a new validator for each request (no benefit, more work on each request).*
+1. The header `alg` against the algorithm of the issuer (BR-MIA-38).
+2. The signature with the keys of the issuer: `jws.Verify` with `jws.WithKeySet` (BR-MIA-91).
+3. The claims with `jwt.Validate` and `jwt.WithIssuer` of the issuer. jwx examines `iss`, `exp`, `nbf`, and `iat`, with no clock skew.
+4. The audience: one value of the parsed `aud` must be equal to one audience of the issuer.
+
+*Decision: each issuer examines a token with its own values. Rationale: a check with one flat list for all issuers accepts a token of issuer A with the audience of issuer B, and each algorithm for each issuer. The go-jwt-middleware v3 validator has such flat lists (`validator/validator.go:627-643`). Rejected: one shared check (the model of the v3 `MultiIssuerProvider`).*
 
 ## 5. The key cache (`pkg/jwtauth`)
 
@@ -352,7 +359,9 @@ In case 5, the request waits only if `lastErr` of the snapshot is nil. If `lastE
 After the wait, the request reads the snapshot again.
 
 ### BR-MIA-52: A token without `kid` never causes a kid miss
-If the token header has no `kid`, the cache does not start a fetch for a kid miss. The validator uses the key set as it is. If the set has exactly one key, the v3 validator uses that key (`jws.WithUseDefault(true)`). If the set has two or more keys, the result is `invalid`. A token without `kid` can still start a fetch through case 2, 3, or 5 of BR-MIA-50.
+If the token header has no `kid`, the cache does not start a fetch for a kid miss. The signature check uses the key set as it is. If the set has exactly one key, jwx uses that key (`jws.WithUseDefault(true)`). If the set has two or more keys, the result is `invalid`. A token without `kid` can still start a fetch through case 2, 3, or 5 of BR-MIA-50.
+
+A `kid` that is empty or `null` is a `kid` with the value `""` (jwx). If no key has that ID, it is a kid miss.
 
 ### BR-MIA-53: The result after the wait
 | Snapshot after the wait | Token `kid` | Result |
@@ -535,12 +544,12 @@ Remove `JWKSProbe`, `Options.JWKS`, and the `jwtauth` component from `internal/h
 ## 11. Library
 
 ### BR-MIA-90: `pkg/jwtauth` uses go-jwt-middleware v3
-`pkg/jwtauth` uses `github.com/auth0/go-jwt-middleware/v3` (v3.4.1 or later) for the validator and the non-caching JWKS provider. The module removes `github.com/auth0/go-jwt-middleware/v2` and `gopkg.in/go-jose/go-jose.v2`. Only `pkg/jwtauth` imports these modules.
+`pkg/jwtauth` uses `github.com/auth0/go-jwt-middleware/v3` (v3.4.1 or later) only for the non-caching JWKS provider (`jwks.NewProvider`). It does not use the v3 validator. It calls `github.com/lestrrat-go/jwx/v3` directly to parse the token, verify the signature, and validate the claims (BR-MIA-30, BR-MIA-39). The module removes `github.com/auth0/go-jwt-middleware/v2` and `gopkg.in/go-jose/go-jose.v2`. Only `pkg/jwtauth` imports these modules.
 
 *Rationale: go-jose v2 is not supported ("Version 2 of this library is no longer supported", its README). The last v2 release of go-jwt-middleware was v2.3.1 (2025-11-21). No advisory applies to v2 today, but the next go-jose advisory will probably have no v2 correction.*
 
-### BR-MIA-91: The key function returns a jwx v3 `jwk.Set`
-The key function that the cache gives to `validator.WithKeyFunc` returns a value of type `jwk.Set` from `github.com/lestrrat-go/jwx/v3/jwk`. The v3 validator selects the key by `kid` only for this type (`validator/validator.go:295-313`). For each other type, it uses the value as one raw key.
+### BR-MIA-91: The signature check uses the jwx v3 `jwk.Set` of the cache
+A snapshot of the cache holds a `jwk.Set` from `github.com/lestrrat-go/jwx/v3/jwk`. The signature check gives this set to `jws.Verify` with `jws.WithKeySet(set, jws.WithUseDefault(true), jws.WithInferAlgorithmFromKey(true))`, and jwx selects the key by `kid`. This is the key selection of the go-jwt-middleware v3 validator (`validator/validator.go:295-313`).
 
-### BR-MIA-92: The classification does not use the error codes of v3
-The cache and the validator decide `malformed`, `no_match`, `keys_unavailable`, `unknown_kid`, and `expired` from their own data (the pre-parse of BR-MIA-30, the snapshot, `jwk.Set.LookupKeyID`, and `exp`). They do not read the error codes of the v3 validator. The v3 validator finds some codes by a search in the error text of jwx (`validator/validator.go:320-333`), and a jwx update can change that text.
+### BR-MIA-92: The classification does not use error texts
+The cache and the validator decide `malformed`, `no_match`, `keys_unavailable`, `unknown_kid`, and `expired` from typed data: the parse of BR-MIA-30 (`Headers.Algorithm`, `Headers.KeyID`, `Token.Issuer`, `Token.Expiration`), the snapshot, and `jwk.Set.LookupKeyID`. They do not read the text of an error. The go-jwt-middleware v3 validator finds some codes by a search in the error text of jwx (`validator/validator.go:320-333`), and a jwx update can change that text.

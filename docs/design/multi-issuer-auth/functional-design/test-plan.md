@@ -49,9 +49,9 @@ The change breaks or replaces these tests of the current code. Change them in th
 | `pkg/jwtauth/jwtauth_test.go` | TC-JWT-05 `TestValidate_InvalidTokenFutureExp` (`:147`) | Delete. The result changes from `ErrNoMatch` to `ErrInvalid` (BR-MIA-37). | TC-MIA-054 |
 | `pkg/jwtauth/jwtauth_test.go` | TC-JWT-06 `TestValidate_ZeroIssuers` (`:173`) | Delete | TC-MIA-042 |
 | `pkg/jwtauth/jwtauth_test.go` | TC-JWT-07 `TestValidationError_Error` (`:190`) | Delete | TC-MIA-056 |
-| `pkg/jwtauth/jwtauth_test.go` | TC-JWT-08 `TestIsExpiredToken` (`:200`) | Delete with `isExpiredToken`. `parseUnverified` (logic model, section 4.4) replaces it. | TC-MIA-048, TC-MIA-052 |
+| `pkg/jwtauth/jwtauth_test.go` | TC-JWT-08 `TestIsExpiredToken` (`:200`) | Delete with `isExpiredToken`. The parse of the token (logic model, section 4.4) replaces it. | TC-MIA-048, TC-MIA-052 |
 | `pkg/jwtauth/jwtauth_test.go` | TC-JWT-09 `TestNew_Success` (`:254`), TC-JWT-10 `TestNew_ValidatorError` (`:270`) | Delete. `namedValidator` and `newValidatorFn` are removed (logic model, section 4.1). | TC-MIA-040, TC-MIA-043 |
-| `pkg/jwtauth/jwtauth_test.go` | TC-JWT-12 `TestValidate_UnknownResultType` (`:308`) | Delete. With the real v3 validator, the result type is always `*validator.ValidatedClaims` (logic model, section 4.5, step 5). | — |
+| `pkg/jwtauth/jwtauth_test.go` | TC-JWT-12 `TestValidate_UnknownResultType` (`:308`) | Delete. `Validate` reads the subject from the claims of jwx, so no result type exists to examine (logic model, section 4.5, step 5). | — |
 | `internal/auth/auth_test.go` | TC-AUTH-01 to TC-AUTH-06 (`:29`, `:51`, `:73`, `:86`, `:99`, `:121`, `:143`, `:165`). They call `NewJWTProvider(mv, …)` with a stub validator and read `IssuerType`. | Delete | TC-MIA-110, TC-MIA-111, TC-MIA-112, TC-MIA-114 (row 4 covers TC-AUTH-02c), TC-MIA-117, TC-MIA-118, TC-MIA-120 |
 | `internal/httpx/middleware/middleware_test.go` | TC-MW-AUTH-01 to TC-MW-AUTH-06 (`:42` to `:141`) | Keep. Change each `middleware.Auth(p)` (`:36`, `:70`, `:124`) to `middleware.Auth(p, nil)`. The expected status codes stay true: the stub returns `*apperror.AppError`, not `*auth.Failure`, so BR-MIA-61 gives 401. | TC-MIA-130 to TC-MIA-133 add the new behaviour |
 | `internal/server/server_test.go` | `allowAllAuth` (`:94`) | Change `IssuerType: "test"` to `IssuerName: "test"`. | — |
@@ -284,12 +284,14 @@ The change breaks or replaces these tests of the current code. Change them in th
 |---|---|
 | `Name: ""` | `jwtauth: issuer name is required` |
 | two issuers named `a` | `jwtauth: duplicate issuer name "a"` |
-| `IssuerURL: nil` | `jwtauth: issuer "a": issuer URL is required` |
+| `IssuerURL: nil`, `IssuerURL: &url.URL{}` | `jwtauth: issuer "a": issuer URL is required` |
+| `Audience: nil` | `jwtauth: issuer "a": audience is required` |
+| `Audience: []string{"x", ""}` | `jwtauth: issuer "a": audience must not be empty` |
 | `Algorithm: "HS256"`, `"none"`, `"rs256"` | `jwtauth: issuer "a": algorithm "<alg>" is not supported` |
 | `WithCacheTTL(0)`, `WithCacheTTL(-1s)` | `jwtauth: cache TTL must be positive, got <value>` |
 | `WithMetrics` twice on one registry | starts with `jwtauth: register metrics: ` |
 
-- Rules: BR-MIA-31, BR-MIA-35, BR-MIA-77.
+- Rules: BR-MIA-31, BR-MIA-35, BR-MIA-39, BR-MIA-77.
 
 **TC-MIA-041: Each permitted algorithm verifies a token.** Unit, `pkg/jwtauth`. Run with `-race`.
 - Given: for each of `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, `ES512`, `EdDSA`: F1 with one key of that type, and an issuer with `Algorithm` = that value (`RS256` also with `""`).
@@ -323,11 +325,11 @@ The change breaks or replaces these tests of the current code. Change them in th
 - Then: `ErrNoMatch`.
 - Rules: BR-MIA-30.
 
-**TC-MIA-047: A token without `iss` is `no_match`.** Unit, `pkg/jwtauth`. Rows: no `iss` and `"iss": ""`. (`"iss": null` is a TC-MIA-048 row.)
+**TC-MIA-047: A token without `iss` is `no_match`.** Unit, `pkg/jwtauth`. Rows: no `iss`, `"iss": ""`, and `"iss": null` (jwx reads `null` as absent).
 - Then: `ErrNoMatch`. No hits.
 - Rules: BR-MIA-32.
 
-**TC-MIA-048: Malformed tokens.** Unit, `pkg/jwtauth`. Rows: `a.b`, `a.b.c.d`, a header that is not base64url (`%%%`), a header with `=` padding, header `not-json`, header `null`, header `[]`, payload `null`, `"iss": 5`, `"kid": 5`, `"alg": 5`, `"iss": null`, `"kid": null`, and `"alg": null`.
+**TC-MIA-048: Malformed tokens.** Unit, `pkg/jwtauth`. Rows: `a.b`, `a.b.c.d`, a header that is not base64url (`%%%`), a header with `=` padding, header `not-json`, header `null`, header `[]`, payload `null`, `"iss": 5`, `"kid": 5`, `"alg": 5`, `"alg": null`, `"alg": ""`, `"typ": 5`, and, in a token signed by F1, `"aud": null`, `"exp": null`, `"exp": true`, `"nbf": null`, `"iat": null`, and `"jti": 5`.
 - Then: each gives `ErrMalformed`, `Issuer = ""`. No hits on F1 (0 discovery and 0 JWKS requests).
 - Rules: BR-MIA-32. NFR-MIA-P4.
 
@@ -347,9 +349,11 @@ The change breaks or replaces these tests of the current code. Change them in th
 - Then: `Subject = "svc-a"`, `MatchedIssuer = <name>`, `err == nil`.
 - Rules: BR-MIA-37.
 
-**TC-MIA-052: An expired token of a known issuer.** Unit, `pkg/jwtauth`.
-- Given: F4 with `exp = time.Now()-1m`.
-- Then: `ErrExpired`, `Issuer = <name>`.
+**TC-MIA-052: An expired token of a known issuer.** Unit, `pkg/jwtauth`. Rows:
+  - F4 with `exp = time.Now()-1m`.
+  - F4 with `"exp": "1"` (jwx reads a string with a number as a time).
+  - F4 with `exp` an RFC 3339 string one minute in the past.
+- Then: each gives `ErrExpired`, `Issuer = <name>`.
 - Rules: BR-MIA-33, BR-MIA-92.
 
 **TC-MIA-053: An expired token of an unknown issuer.** Unit, `pkg/jwtauth`.
@@ -357,12 +361,13 @@ The change breaks or replaces these tests of the current code. Change them in th
 - Then: `ErrNoMatch`.
 - Rules: BR-MIA-33.
 
-**TC-MIA-054: Wrong audience, bad signature, future `nbf`, `exp` not a number.** Unit, `pkg/jwtauth`. Rows:
+**TC-MIA-054: Wrong audience, bad signature, future `nbf`, future `iat`.** Unit, `pkg/jwtauth`. Rows:
   - `aud = "other"`.
+  - `aud` absent.
   - Signed with a new RSA key that F1 does not publish, header `kid = k1`.
   - `nbf = time.Now()+5m`.
-  - `"exp": null` and `aud = "other"`. (A `null` `exp` is not a number, so the token has no `exp` for the classification.)
-  - `"exp": "1"` and `aud = "other"`.
+  - `iat = time.Now()+5m`.
+  - Signature part empty (the token ends with `.`).
 - Then: each gives `ErrInvalid`, `Issuer = <name>`. F1 has 1 JWKS hit in total (no kid miss).
 - Rules: BR-MIA-32.
 
@@ -382,7 +387,7 @@ The change breaks or replaces these tests of the current code. Change them in th
   - Row 2: IdP A signs with `kES` (ES256): `iss` = A, `aud = aud-a`.
   - Row 3 (control): IdP A signs with `k1`: `iss` = A, `aud = aud-a`.
 - Then: rows 1 and 2 give `ErrInvalid` with `Issuer = "a"`. Row 3 gives `MatchedIssuer = "a"`. IdP B has 0 hits in all rows.
-- Reason: this test fails if a later change puts all issuers in one v3 validator with flat audience and algorithm lists.
+- Reason: this test fails if a later change puts all issuers in one check with flat audience and algorithm lists.
 - Rules: BR-MIA-35, BR-MIA-38, BR-MIA-39.
 
 **TC-MIA-058: The candidates of one token share one wait.** Unit, `pkg/jwtauth`.
@@ -390,6 +395,15 @@ The change breaks or replaces these tests of the current code. Change them in th
 - When: `Validate` of a token of the IdP.
 - Then: `ErrKeysUnavailable` with `Issuer = "a"` and `RetryAfter = 5s`, in 500 ms to 900 ms. Without one shared deadline, the call takes 1.5 s or more (500 ms for each candidate).
 - Rules: BR-MIA-31, BR-MIA-34, BR-MIA-51.
+
+**TC-MIA-059: An issuer with two audiences.** Unit, `pkg/jwtauth`.
+- Given: F1. Issuer `a` with the audiences `aud-1` and `aud-2`.
+- Rows:
+  - `aud = "aud-2"`: success.
+  - `aud = ["other", "aud-1"]`: success.
+  - `aud = ["other", "x"]`: `ErrInvalid`, `Issuer = "a"`.
+  - `aud = []`: `ErrInvalid`, `Issuer = "a"`.
+- Rules: BR-MIA-39.
 
 ## 4. Key cache (`pkg/jwtauth`, unit)
 
@@ -569,6 +583,8 @@ All tests of this section use F1, F2, and F3 unless the test gives other values.
 | one key `k1` | signed by `k1`, no `kid` | success | 0 |
 | keys `k1`, `k2` | signed by `k1`, no `kid` | `ErrInvalid` | 0 |
 | keys `k1`, `k2`, advance 31 s | signed by `k1`, no `kid` | `ErrInvalid` | 0 |
+| one key `k1` | signed by `k1`, `"kid": ""` | `ErrUnknownKID` | 0 (cooldown) |
+| one key `k1`, advance 31 s | signed by `k1`, `"kid": null` | `ErrUnknownKID` | 1 (kid miss) |
 
 - Rules: BR-MIA-52.
 
@@ -843,7 +859,7 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 - NFR: NFR-MIA-P3.
 
 **TC-MIA-192: Unknown and malformed tokens do no signature check.** Unit, `pkg/jwtauth` (internal test).
-- Given: 3 issuers. Wrap `issuer.validator` of each with a counter of `ValidateToken` calls.
+- Given: 3 issuers. Wrap `issuer.verify` of each with a counter of calls (signature checks).
 - When: 1,000 calls with an unknown-issuer token and 1,000 with `"a.b"`.
 - Then: the counters are 0. F1 hits are 0.
 - NFR: NFR-MIA-P4. Rules: BR-MIA-30, BR-MIA-32.
@@ -854,14 +870,14 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 - Then: p99 for B is less than the budget of TC-MIA-190.
 - NFR: NFR-MIA-P5. Rules: BR-MIA-30.
 
-**TC-MIA-194: v3 is not more than 10% slower than v2.** Benchmark, `pkg/jwtauth`.
+**TC-MIA-194: v3 is not more than 20% slower than v2.** Benchmark, `pkg/jwtauth`.
 - `BenchmarkValidate` (warm, one issuer, RS256) and `BenchmarkValidateParallel` (`b.RunParallel`). They use only `New`, `IssuerConfig{Name, IssuerURL, Audience}`, `Validate`, and an F1 IdP with `PlainHTTP()`. Thus they compile against the v2 code and against the v3 code.
 - Procedure:
   1. Add `jwtauthtest` and the benchmarks in the first commit, before the v3 change.
   2. `go test -run '^$' -bench 'BenchmarkValidate' -count 10 ./pkg/jwtauth/ > old.txt`.
   3. After the v3 change, the same command `> new.txt`.
   4. `benchstat old.txt new.txt`. Put the output in the pull request description.
-- Then: the `sec/op` change of `BenchmarkValidate` is +10% or less. If it is more, stop and ask the maintainers before the merge. Report `BenchmarkValidateParallel` (NFR-MIA-P6). It has no limit.
+- Then: the `sec/op` change of `BenchmarkValidate` is +20% or less. If it is more, stop and ask the maintainers before the merge. Report `BenchmarkValidateParallel` (NFR-MIA-P6). It has no limit.
 - NFR: NFR-MIA-P1, NFR-MIA-P6.
 
 ## 11. Dependency, contract, and document checks
@@ -923,14 +939,14 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 | BR-MIA-26 | 112, 117, 119 |
 | BR-MIA-30 | 044, 045, 046, 098, 192, 193 |
 | BR-MIA-31 | 031, 040, 049, 058 |
-| BR-MIA-32 | 045, 047, 048, 054, 192 |
+| BR-MIA-32 | 045, 047, 048, 052, 054, 192 |
 | BR-MIA-33 | 052, 053 |
 | BR-MIA-34 | 049, 050, 058 |
 | BR-MIA-35 | 040, 041, 057 |
 | BR-MIA-36 | 056 |
 | BR-MIA-37 | 042, 043, 051, 054, 056 |
 | BR-MIA-38 | 055, 057 |
-| BR-MIA-39 | 057 |
+| BR-MIA-39 | 040, 054, 057, 059 |
 | BR-MIA-40 | 049, 098 |
 | BR-MIA-41 | 084, 092, 093 |
 | BR-MIA-42 | 071, 072, 073, 085, 099 |

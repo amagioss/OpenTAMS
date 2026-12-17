@@ -324,11 +324,12 @@ func (m *MultiIssuerValidator) Prefetch(ctx context.Context)
 |---|---|
 | `Name` is empty | `jwtauth: issuer name is required` |
 | Two issuers with one `Name` | `jwtauth: duplicate issuer name "<name>"` |
-| `IssuerURL` is nil | `jwtauth: issuer "<name>": issuer URL is required` |
+| `IssuerURL` is nil or empty | `jwtauth: issuer "<name>": issuer URL is required` |
+| `Audience` has no value | `jwtauth: issuer "<name>": audience is required` |
+| `Audience` has an empty value | `jwtauth: issuer "<name>": audience must not be empty` |
 | `Algorithm` is not permitted | `jwtauth: issuer "<name>": algorithm "<alg>" is not supported` |
 | TTL is 0 or less | `jwtauth: cache TTL must be positive, got <value>` |
 | `WithMetrics` registration fails | `jwtauth: register metrics: <error>` |
-| The v3 validator refuses the issuer | `jwtauth: issuer "<name>": <error of validator.New>` |
 
 Zero issuers is not an error. Then `Validate` returns `malformed` or `no_match` for each token.
 

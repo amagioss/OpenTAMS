@@ -31,11 +31,11 @@ This ADR is `proposed`: no code implements it yet.
 
 * Keep v2 and its `CachingProvider`
 * v3 with its `CachingProvider` (or `MultiIssuerProvider`, which makes one `CachingProvider` for each issuer)
-* v3 validator with an own key cache in `pkg/jwtauth`
+* The v3 JWKS provider and jwx v3, with an own key cache in `pkg/jwtauth`
 
 ## Decision Outcome
 
-Chosen option: "v3 validator with an own key cache in `pkg/jwtauth`", because it is the only option that isolates the issuers, bounds the fetch load, and tells "no keys" from "unknown key" without the error text of a library.
+Chosen option: "The v3 JWKS provider and jwx v3, with an own key cache in `pkg/jwtauth`", because it is the only option that isolates the issuers, bounds the fetch load, and tells "no keys" from "unknown key" without the error text of a library.
 
 The cache:
 
@@ -51,6 +51,8 @@ The cache:
 
 The external issuer gets the same behaviour.
 
+The token check calls jwx v3 directly. It parses the token one time, selects the issuers by the parsed `iss`, verifies the signature with `jws.Verify` and the key set of the snapshot, and examines the claims with `jwt.Validate`. This is the pattern of the jwx key-provider example and of Nimbus `JWTClaimsSetAwareJWSKeySelector`. go-jwt-middleware v3 gives only the JWKS fetch (`jwks.NewProvider`).
+
 ### Consequences
 
 * Good, because a slow or failed IdP affects only the tokens of its own issuer.
@@ -59,6 +61,7 @@ The external issuer gets the same behaviour.
 * Good, because a client gets 503 with `Retry-After` when the server cannot get keys, and does not ask its IdP for new tokens again and again.
 * Good, because the module no longer depends on go-jose v2.
 * Bad, because the project owns about 300 lines of concurrent code, with its tests (races, a cold cache under load, a panic in the fetch).
+* Bad, because `Validate` is about 20% slower than on v2. jwx converts the key to a raw key on each check, and go-jose v2 converted it one time (NFR-MIA-P1).
 * Bad, because the response for the external issuer changes during an IdP outage: 503 in place of 401. The release notes must state it.
 * Bad, because the server trusts a key that the IdP removed for up to 4 × TTL after a failed fetch, until the next successful fetch (TTL while all fetches succeed). `AUTH_JWKS_TTL` has a limit of 1 h for this reason.
 * Bad, because on an issuer with no traffic, the first request after the TTL waits for one fetch. This wait is the cost of "TTL during normal operation" without a timer.
@@ -71,3 +74,4 @@ The external issuer gets the same behaviour.
   * Keep v2: go-jose v2 is not supported, and the v2 cache has the problems in the context.
   * v3 `CachingProvider`: no stale limit, no cooldown after a failure, no JWKS body limit, no wait limit, and no way to classify a failure without the error text.
   * v3 `MultiIssuerProvider`: one `CachingProvider` for each issuer, so the same gaps. Also one validator for all issuers, with one audience list.
+  * The v3 validator, one for each issuer, on the own cache: it decodes the token five times (38% slower than v2), and the routing needs an own pre-parse in front of it.

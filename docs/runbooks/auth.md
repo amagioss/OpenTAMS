@@ -102,7 +102,7 @@ The `issuer` label and the `auth_issuer` log field hold the configured name: `ex
 | `auth_failure` | Type in the response | Meaning | Owner |
 |---|---|---|---|
 | `missing_token` | `unauthorized` | No `Authorization: Bearer` header | Client code |
-| `malformed` | `unauthorized` | The token is not a JWT | Client code |
+| `malformed` | `unauthorized` | The token is not a JWT, or a registered claim (`exp`, `aud`, and more) has a wrong type | Client code |
 | `unknown_issuer` | `unauthorized` | No configured issuer has the `iss` of the token, or the token has no `iss` | The client token, or the configuration: compare `iss` (A5, step 3) with the values |
 | `invalid` | `unauthorized` | Signature, audience, `alg`, or `nbf` is not correct | The client token |
 | `expired` | `token-expired` | The token expired | The client: get a new token |
