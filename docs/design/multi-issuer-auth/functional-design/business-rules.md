@@ -184,13 +184,13 @@ Each error from `JWTProvider.Authenticate` is an `*auth.Failure`. It carries the
 ## 4. Token routing and failure classes (`pkg/jwtauth`)
 
 ### BR-MIA-30: The validator routes a token by its `iss` claim
-Before it verifies a token, `Validate` parses the token one time with jwx v3, without verification. `jws.Parse` with `jws.WithCompact()` gives the header and the payload. The claims decoder of jwx (`json.Unmarshal` into `jwt.New()`) gives the claims. `Validate` then selects the candidate issuers: the configured issuers whose `IssuerURL.String()` is equal to the parsed `iss`. The comparison is exact. A trailing `/` is significant. The later steps use this parse and do not parse the claims again.
+Before it verifies a token, `Validate` parses the token one time with jwx v3, without verification. `jws.Parse` with `jws.WithCompact()` gives the header and the payload. The claims decoder of jwx (`json.Unmarshal` into `jwt.New()`) gives the claims. `Validate` then selects the candidate issuers: the configured issuers whose `IssuerURL.String()` is equal to the parsed `iss`. The comparison is exact. A trailing `/` is significant. The later steps use these claims and do not decode them again. The signature check (`jws.Verify`, BR-MIA-39) parses the compact token one more time, because jwx verifies a token and not a parsed message.
 
 `Validate` does no key work and no signature work for the other issuers. If no issuer is a candidate, `Validate` returns `ErrNoMatch` without a key fetch and without a signature check.
 
 *Decision: route by `iss` with a map. Rationale: the cost of a request does not increase with the number of issuers, and a slow IdP cannot delay the tokens of a different issuer. Rejected: try each issuer in sequence (today: a token for issuer k first goes through issuers 1 to k−1, and each of them can wait on a key fetch).*
 
-*Decision: parse one time with jwx, and select the keys from the parsed claims. This is the pattern of the jwx key-provider example (`docs/01-jwt.md` of jwx v3) and of Nimbus `JWTClaimsSetAwareJWSKeySelector`. Rationale: the project owns no token parser, and the claims are decoded one time. Rejected: an own pre-parse in front of the go-jwt-middleware v3 validator (the token is decoded five times, `Validate` is 38% slower than v2, and two parsers decide the edge cases). Rejected: `jwt.Parse` on the payload (it decodes the JSON one more time to guess the format, and it reads a payload with the members of a JWS JSON serialization as a nested JWS).*
+*Decision: decode the claims one time with jwx, and select the keys from the parsed claims. This is the pattern of the jwx key-provider example (`docs/01-jwt.md` of jwx v3) and of Nimbus `JWTClaimsSetAwareJWSKeySelector`. Rationale: the project owns no token parser, and the claims are decoded one time. Rejected: an own pre-parse in front of the go-jwt-middleware v3 validator (the token is decoded five times, `Validate` is 38% slower than v2, and two parsers decide the edge cases). Rejected: `jwt.Parse` on the payload (it decodes the JSON one more time to guess the format, and it reads a payload with the members of a JWS JSON serialization as a nested JWS).*
 
 ### BR-MIA-31: Names are unique, and issuer URLs can repeat
 `jwtauth.New` and `jwtauth.NewWithOptions` return an error if two `IssuerConfig` values have the same `Name`. Multiple values can have the same `IssuerURL` (for example, the external issuer and an internal entry on one IdP with two audiences). Then each of them is a candidate for that `iss`, in registration sequence. The number of candidates for one `iss` has no limit. The rules of this design must not depend on a maximum number of candidates.
@@ -198,7 +198,7 @@ Before it verifies a token, `Validate` parses the token one time with jwx v3, wi
 ### BR-MIA-32: The validator puts each failure into one class
 | Class (`ErrCode`) | Condition |
 |---|---|
-| `malformed` | `jws.Parse` with `jws.WithCompact()` refuses the token, or the claims decoder of jwx refuses the payload. For example: the token does not have three parts separated by `.`, a part is not base64url (no padding), the header or the payload is not a JSON object, or a registered header member (`alg`, `kid`, `typ`, and more) or a registered claim (`iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`) has a type that jwx does not accept. The tech-stack decisions, section 1a, list the cases with `null`. |
+| `malformed` | `jws.Parse` with `jws.WithCompact()` refuses the token, or the claims decoder of jwx refuses the payload. For example: the token does not have three parts separated by `.`, a part is not base64, the header or the payload is not a JSON object, or a registered header member (`alg`, `kid`, `typ`, and more) or a registered claim (`iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`) has a type that jwx does not accept. The tech-stack decisions, section 1a, list the cases with `null`. |
 | `no_match` | `iss` is absent, empty, or `null`. Or no configured issuer has an `IssuerURL` equal to `iss`. |
 | `keys_unavailable` | The token has candidates, and no candidate has usable keys after BR-MIA-51 and BR-MIA-53. |
 | `unknown_kid` | The token has a `kid`, a candidate has usable keys, and the `kid` is not in them after BR-MIA-53. |
@@ -206,6 +206,8 @@ Before it verifies a token, `Validate` parses the token one time with jwx v3, wi
 | `invalid` | A candidate examined the token and rejected it for a different reason: signature, `aud`, `alg`, `nbf`, `iat`, and more. |
 
 The classes `malformed` and `no_match` never cause a key fetch.
+
+jwx also decodes a part with `=` padding or with the standard base64 alphabet, and the signature covers the decoded header and payload. Thus one token can have more than one string form, and each form passes. go-jose v2 also accepted the `=` padding. The token string is not a key for a cache or for replay detection (tech-stack decisions, section 1a).
 
 *Decision: separate `malformed` from `no_match`. Rationale: "the client sends something that is not a JWT" and "the token comes from an issuer that we do not have" have different owners. Envoy (`JwtBadFormat`, `JwtUnknownIssuer`) and go-jwt-middleware v3 (`token_malformed`, `invalid_issuer`) also separate them. Both put a token without `iss` with the issuer errors, and so does this rule. The client gets the same 401 for both (RFC 6750 `invalid_token`).*
 
@@ -233,7 +235,7 @@ The behaviour changes for a current caller:
 
 1. `Validate` returns `ErrMalformed`, `ErrInvalid`, `ErrUnknownKID`, or `ErrKeysUnavailable` where it returned `ErrNoMatch` before (`jwtauth.go:109-112` today). `ErrNoMatch` now means only "no configured issuer has the `iss` of the token".
 2. `Validate` returns `ErrExpired` only for a token with a candidate (BR-MIA-33). Before, it returned `ErrExpired` for each token with a past `exp`.
-3. `New` returns an error for two issuers with the same `Name`, for an `Algorithm` that is not permitted (BR-MIA-35), and for a TTL of 0 or less. Before, it accepted them (`jwtauth.go:83-94` today).
+3. `New` returns an error for two issuers with the same `Name`, for an `Algorithm` that is not permitted (BR-MIA-35), for an empty value in `Audience`, and for a TTL of 0 or less. Before, it accepted them (`jwtauth.go:83-94` today).
 
 The only callers in this repository are `internal/auth` and `cmd/opentams`, and this change updates both. The release notes name these changes for other callers (interface specification, section 9, item 10).
 
@@ -252,7 +254,7 @@ A token passes only if its `aud` contains an audience of the issuer that verifie
 To obey this rule, each candidate examines the token with the values of that issuer only:
 
 1. The header `alg` against the algorithm of the issuer (BR-MIA-38).
-2. The signature with the keys of the issuer: `jws.Verify` with `jws.WithKeySet` (BR-MIA-91).
+2. The signature with the keys of the issuer: `jws.Verify` with `jws.WithKeySet` (BR-MIA-91). If the key that jwx used has an `alg`, that `alg` must be the algorithm of the issuer. `jws.WithKeyUsed` gives the key. jwx verifies with the `alg` of the key when the key has one, and not with the `alg` of the header. Thus step 1 alone does not fix the algorithm.
 3. The claims with `jwt.Validate` and `jwt.WithIssuer` of the issuer. jwx examines `iss`, `exp`, `nbf`, and `iat`, with no clock skew.
 4. The audience: one value of the parsed `aud` must be equal to one audience of the issuer.
 

@@ -25,7 +25,7 @@ go-jwt-middleware v3 (v3.4.1) uses `lestrrat-go/jwx` v3. Its `CachingProvider` r
 
 How does `pkg/jwtauth` get and keep the signing keys of N issuers?
 
-This ADR is `proposed`: no code implements it yet.
+This ADR is `proposed`. The change that adds it also implements it in `pkg/jwtauth`. The status changes to `accepted` when that change merges.
 
 ## Considered Options
 
@@ -51,7 +51,7 @@ The cache:
 
 The external issuer gets the same behaviour.
 
-The token check calls jwx v3 directly. It parses the token one time, selects the issuers by the parsed `iss`, verifies the signature with `jws.Verify` and the key set of the snapshot, and examines the claims with `jwt.Validate`. This is the pattern of the jwx key-provider example and of Nimbus `JWTClaimsSetAwareJWSKeySelector`. go-jwt-middleware v3 gives only the JWKS fetch (`jwks.NewProvider`).
+The token check calls jwx v3 directly. It decodes the claims one time, selects the issuers by the parsed `iss`, verifies the signature with `jws.Verify` and the key set of the snapshot (a key `alg` other than the issuer algorithm is refused), and examines the claims with `jwt.Validate`. This is the pattern of the jwx key-provider example and of Nimbus `JWTClaimsSetAwareJWSKeySelector`. go-jwt-middleware v3 gives only the JWKS fetch (`jwks.NewProvider`).
 
 ### Consequences
 
@@ -61,7 +61,7 @@ The token check calls jwx v3 directly. It parses the token one time, selects the
 * Good, because a client gets 503 with `Retry-After` when the server cannot get keys, and does not ask its IdP for new tokens again and again.
 * Good, because the module no longer depends on go-jose v2.
 * Bad, because the project owns about 300 lines of concurrent code, with its tests (races, a cold cache under load, a panic in the fetch).
-* Bad, because `Validate` is about 20% slower than on v2. jwx converts the key to a raw key on each check, and go-jose v2 converted it one time (NFR-MIA-P1).
+* Bad, because `Validate` is about 23% slower than on v2. jwx converts the key to a raw key on each check, and go-jose v2 converted it one time (NFR-MIA-P1).
 * Bad, because the response for the external issuer changes during an IdP outage: 503 in place of 401. The release notes must state it.
 * Bad, because the server trusts a key that the IdP removed for up to 4 × TTL after a failed fetch, until the next successful fetch (TTL while all fetches succeed). `AUTH_JWKS_TTL` has a limit of 1 h for this reason.
 * Bad, because on an issuer with no traffic, the first request after the TTL waits for one fetch. This wait is the cost of "TTL during normal operation" without a timer.

@@ -2,15 +2,21 @@ package jwtauth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,6 +48,12 @@ func Test_TC_MIA_040_ConstructorErrors(t *testing.T) {
 			`jwtauth: duplicate issuer name "a"`},
 		{"nil issuer URL", []IssuerConfig{{Name: "a", Audience: aud}}, nil,
 			`jwtauth: issuer "a": issuer URL is required`},
+		{"empty issuer URL", []IssuerConfig{{Name: "a", IssuerURL: &url.URL{}, Audience: aud}}, nil,
+			`jwtauth: issuer "a": issuer URL is required`},
+		{"no audience", []IssuerConfig{{Name: "a", IssuerURL: u}}, nil,
+			`jwtauth: issuer "a": audience is required`},
+		{"empty audience value", []IssuerConfig{{Name: "a", IssuerURL: u, Audience: []string{"x", ""}}}, nil,
+			`jwtauth: issuer "a": audience must not be empty`},
 		{"HS256", []IssuerConfig{{Name: "a", IssuerURL: u, Audience: aud, Algorithm: "HS256"}}, nil,
 			`jwtauth: issuer "a": algorithm "HS256" is not supported`},
 		{"none", []IssuerConfig{{Name: "a", IssuerURL: u, Audience: aud, Algorithm: "none"}}, nil,
@@ -68,11 +80,6 @@ func Test_TC_MIA_040_ConstructorErrors(t *testing.T) {
 		_, err = NewWithOptions(issuers, WithMetrics(reg, "auth"))
 		require.Error(t, err)
 		assert.Regexp(t, `^jwtauth: register metrics: `, err.Error())
-	})
-	t.Run("validator refuses the issuer", func(t *testing.T) {
-		_, err := NewWithOptions([]IssuerConfig{{Name: "a", IssuerURL: u}})
-		require.Error(t, err)
-		assert.Regexp(t, `^jwtauth: issuer "a": `, err.Error())
 	})
 }
 
@@ -204,6 +211,7 @@ func Test_TC_MIA_047_NoIss(t *testing.T) {
 	rows := map[string]map[string]any{
 		"absent": claimsOf(idp, map[string]any{"iss": nil}),
 		"empty":  claimsOf(idp, map[string]any{"iss": ""}),
+		"null":   claimsOf(idp, map[string]any{"iss": jsonNull{}}),
 	}
 	for name, claims := range rows {
 		t.Run(name, func(t *testing.T) {
@@ -233,7 +241,6 @@ func Test_TC_MIA_048_Malformed(t *testing.T) {
 		"two parts":         "a.b",
 		"four parts":        "a.b.c.d",
 		"header not base64": "%%%." + goodPayload + ".sig",
-		"header padding":    base64.URLEncoding.EncodeToString([]byte(`{"alg":"RS256","kid":"k1"}`)) + "=." + goodPayload + ".sig",
 		"header not json":   b64("not-json") + "." + goodPayload + ".sig",
 		"header null":       b64("null") + "." + goodPayload + ".sig",
 		"header array":      b64("[]") + "." + goodPayload + ".sig",
@@ -241,9 +248,15 @@ func Test_TC_MIA_048_Malformed(t *testing.T) {
 		"iss number":        goodHeader + "." + b64(`{"iss":5}`) + ".sig",
 		"kid number":        b64(`{"alg":"RS256","kid":5}`) + "." + goodPayload + ".sig",
 		"alg number":        b64(`{"alg":5,"kid":"k1"}`) + "." + goodPayload + ".sig",
-		"iss null":          goodHeader + "." + b64(`{"iss":null,"aud":"opentams","sub":"svc-a"}`) + ".sig",
-		"kid null":          b64(`{"alg":"RS256","kid":null}`) + "." + goodPayload + ".sig",
 		"alg null":          b64(`{"alg":null,"kid":"k1"}`) + "." + goodPayload + ".sig",
+		"alg empty":         b64(`{"alg":"","kid":"k1"}`) + "." + goodPayload + ".sig",
+		"typ number":        b64(`{"alg":"RS256","kid":"k1","typ":5}`) + "." + goodPayload + ".sig",
+		"aud null":          idp.Sign("k1", claimsOf(idp, map[string]any{"aud": jsonNull{}}), nil),
+		"exp null":          idp.Sign("k1", claimsOf(idp, map[string]any{"exp": jsonNull{}}), nil),
+		"exp bool":          idp.Sign("k1", claimsOf(idp, map[string]any{"exp": true}), nil),
+		"nbf null":          idp.Sign("k1", claimsOf(idp, map[string]any{"nbf": jsonNull{}}), nil),
+		"iat null":          idp.Sign("k1", claimsOf(idp, map[string]any{"iat": jsonNull{}}), nil),
+		"jti number":        idp.Sign("k1", claimsOf(idp, map[string]any{"jti": 5}), nil),
 	}
 	for name, token := range rows {
 		t.Run(name, func(t *testing.T) {
@@ -284,10 +297,21 @@ func Test_TC_MIA_052_ExpiredKnownIssuer(t *testing.T) {
 	idp := jwtauthtest.NewIdP(t)
 	v, err := NewWithOptions([]IssuerConfig{issuerOf(t, "a", idp)}, WithHTTPClient(idp.Client()))
 	require.NoError(t, err)
-	token := idp.Sign("k1", claimsOf(idp, map[string]any{"exp": time.Now().Add(-time.Minute).Unix()}), nil)
-	_, err = v.Validate(context.Background(), token)
-	ve := requireCode(t, err, ErrExpired)
-	assert.Equal(t, "a", ve.Issuer)
+	past := time.Now().Add(-time.Minute)
+	rows := map[string]string{
+		"number":         idp.Sign("k1", claimsOf(idp, map[string]any{"exp": past.Unix()}), nil),
+		"numeric string": idp.Sign("k1", claimsOf(idp, map[string]any{"exp": "1"}), nil),
+		"RFC 3339":       idp.Sign("k1", claimsOf(idp, map[string]any{"exp": past.UTC().Format(time.RFC3339)}), nil),
+		"wrong audience": idp.Sign("k1", claimsOf(idp, map[string]any{"exp": past.Unix(), "aud": "other"}), nil),
+		"bad signature":  emptySignature(idp.Sign("k1", claimsOf(idp, map[string]any{"exp": past.Unix()}), nil)) + "c2ln",
+	}
+	for name, token := range rows {
+		t.Run(name, func(t *testing.T) {
+			_, err := v.Validate(context.Background(), token)
+			ve := requireCode(t, err, ErrExpired)
+			assert.Equal(t, "a", ve.Issuer)
+		})
+	}
 }
 
 // TC-MIA-053: an expired token of an unknown issuer
@@ -300,7 +324,7 @@ func Test_TC_MIA_053_ExpiredUnknownIssuer(t *testing.T) {
 	requireCode(t, err, ErrNoMatch)
 }
 
-// TC-MIA-054: wrong audience, bad signature, future nbf, and a rejected token with an exp that is not a number are invalid
+// TC-MIA-054: wrong or absent audience, bad or empty signature, future nbf, and future iat are invalid
 func Test_TC_MIA_054_Invalid(t *testing.T) {
 	idp := jwtauthtest.NewIdP(t)
 	v, err := NewWithOptions([]IssuerConfig{issuerOf(t, "a", idp)}, WithHTTPClient(idp.Client()))
@@ -313,9 +337,10 @@ func Test_TC_MIA_054_Invalid(t *testing.T) {
 	}{
 		{"aud other", idp.Sign("k1", claimsOf(idp, map[string]any{"aud": "other"}), nil)},
 		{"bad signature", idp.SignWith(unpublished, "RS256", "k1", claimsOf(idp, nil), nil)},
+		{"aud absent", idp.Sign("k1", claimsOf(idp, map[string]any{"aud": nil}), nil)},
 		{"future nbf", idp.Sign("k1", claimsOf(idp, map[string]any{"nbf": time.Now().Add(5 * time.Minute).Unix()}), nil)},
-		{"exp null", idp.Sign("k1", claimsOf(idp, map[string]any{"exp": jsonNull{}, "aud": "other"}), nil)},
-		{"exp string", idp.Sign("k1", claimsOf(idp, map[string]any{"exp": "1", "aud": "other"}), nil)},
+		{"future iat", idp.Sign("k1", claimsOf(idp, map[string]any{"iat": time.Now().Add(5 * time.Minute).Unix()}), nil)},
+		{"empty signature", emptySignature(idp.Sign("k1", claimsOf(idp, nil), nil))},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -422,5 +447,112 @@ func Test_TC_MIA_058_CandidatesShareOneWait(t *testing.T) {
 	assert.Equal(t, "a", ve.Issuer)
 	assert.Equal(t, 5*time.Second, ve.RetryAfter)
 	assert.GreaterOrEqual(t, elapsed, 500*time.Millisecond)
+
 	assert.Less(t, elapsed, 900*time.Millisecond)
+}
+
+// TC-MIA-059: an issuer with two audiences
+func Test_TC_MIA_059_IssuerWithTwoAudiences(t *testing.T) {
+	idp := jwtauthtest.NewIdP(t)
+	v, err := NewWithOptions([]IssuerConfig{issuerOf(t, "a", idp, "aud-1", "aud-2")}, WithHTTPClient(idp.Client()))
+	require.NoError(t, err)
+	rows := []struct {
+		name string
+		aud  any
+		ok   bool
+	}{
+		{"second audience", "aud-2", true},
+		{"array with first audience", []string{"other", "aud-1"}, true},
+		{"array without an audience", []string{"other", "x"}, false},
+		{"empty array", []string{}, false},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			tok, err := v.Validate(context.Background(), idp.Sign("k1", claimsOf(idp, map[string]any{"aud": r.aud}), nil))
+			if r.ok {
+				require.NoError(t, err)
+				assert.Equal(t, "a", tok.MatchedIssuer)
+				return
+			}
+			ve := requireCode(t, err, ErrInvalid)
+			assert.Equal(t, "a", ve.Issuer)
+		})
+	}
+}
+
+// TC-MIA-060: the signature check uses the algorithm of the issuer, whatever alg the key has
+func Test_TC_MIA_060_KeyAlgorithmMustBeIssuerAlgorithm(t *testing.T) {
+	signer, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	secret := make([]byte, 32)
+	_, err = rand.Read(secret)
+	require.NoError(t, err)
+	rsaKey := func(alg string) jwk.Key {
+		k, err := jwk.Import(signer.Public())
+		require.NoError(t, err)
+		require.NoError(t, k.Set(jwk.KeyIDKey, "k1"))
+		if alg != "" {
+			require.NoError(t, k.Set(jwk.AlgorithmKey, alg))
+		}
+		return k
+	}
+	octKey := func(alg string) jwk.Key {
+		k, err := jwk.Import(secret)
+		require.NoError(t, err)
+		require.NoError(t, k.Set(jwk.KeyIDKey, "k1"))
+		if alg != "" {
+			require.NoError(t, k.Set(jwk.AlgorithmKey, alg))
+		}
+		return k
+	}
+	hmacToken := func(idp *jwtauthtest.IdP) string {
+		h, err := json.Marshal(map[string]any{"alg": "RS256", "kid": "k1"})
+		require.NoError(t, err)
+		c, err := json.Marshal(claimsOf(idp, nil))
+		require.NoError(t, err)
+		input := base64.RawURLEncoding.EncodeToString(h) + "." + base64.RawURLEncoding.EncodeToString(c)
+		mac := hmac.New(sha256.New, secret)
+		mac.Write([]byte(input))
+		return input + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	}
+	rows := []struct {
+		name  string
+		key   jwk.Key
+		token func(*jwtauthtest.IdP) string
+		ok    bool
+	}{
+		{"RSA key without alg", rsaKey(""), func(idp *jwtauthtest.IdP) string {
+			return idp.SignWith(signer, "RS256", "k1", claimsOf(idp, nil), nil)
+		}, true},
+		{"RSA key with alg PS256, PS256 signature, RS256 header", rsaKey("PS256"), func(idp *jwtauthtest.IdP) string {
+			return idp.SignWith(signer, "PS256", "k1", claimsOf(idp, nil), map[string]any{"alg": "RS256"})
+		}, false},
+		{"oct key with alg HS256, HMAC signature, RS256 header", octKey("HS256"), hmacToken, false},
+		{"oct key without alg, HMAC signature, RS256 header", octKey(""), hmacToken, false},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			idp := jwtauthtest.NewIdP(t)
+			set := jwk.NewSet()
+			require.NoError(t, set.AddKey(r.key))
+			body, err := json.Marshal(set)
+			require.NoError(t, err)
+			idp.SetJWKSBody(body)
+			v, err := NewWithOptions([]IssuerConfig{issuerOf(t, "a", idp)}, WithHTTPClient(idp.Client()))
+			require.NoError(t, err)
+			tok, err := v.Validate(context.Background(), r.token(idp))
+			if r.ok {
+				require.NoError(t, err)
+				assert.Equal(t, "a", tok.MatchedIssuer)
+				return
+			}
+			ve := requireCode(t, err, ErrInvalid)
+			assert.Equal(t, "a", ve.Issuer)
+		})
+	}
+}
+
+// emptySignature removes the signature part of a compact JWS.
+func emptySignature(token string) string {
+	return token[:strings.LastIndexByte(token, '.')+1]
 }

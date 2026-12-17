@@ -654,6 +654,21 @@ func Test_TC_MIA_097_TokenWithoutKid(t *testing.T) {
 		requireCode(t, err, ErrInvalid)
 		assert.EqualValues(t, 1, idp.JWKSHits())
 	})
+	t.Run("empty kid is a kid", func(t *testing.T) {
+		e := newCacheEnv(t)
+		e.warm(t)
+		_, err := e.validate(e.idp.Sign("k1", claimsOf(e.idp, nil), map[string]any{"kid": ""}))
+		requireCode(t, err, ErrUnknownKID)
+		assert.EqualValues(t, 1, e.idp.JWKSHits())
+	})
+	t.Run("null kid is a kid miss after cooldown", func(t *testing.T) {
+		e := newCacheEnv(t)
+		e.warm(t)
+		e.clk.Advance(31 * time.Second)
+		_, err := e.validate(e.idp.Sign("k1", claimsOf(e.idp, nil), map[string]any{"kid": jsonNull{}}))
+		requireCode(t, err, ErrUnknownKID)
+		assert.EqualValues(t, 2, e.idp.JWKSHits())
+	})
 }
 
 // TC-MIA-098: a slow IdP does not delay another issuer

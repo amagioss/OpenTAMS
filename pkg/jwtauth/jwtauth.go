@@ -2,14 +2,18 @@ package jwtauth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/auth0/go-jwt-middleware/v3/jwks"
-	"github.com/auth0/go-jwt-middleware/v3/validator"
+	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v3/jwt"
 )
 
 // IssuerConfig configures one issuer.
@@ -61,10 +65,6 @@ type Validator interface {
 	Validate(ctx context.Context, rawToken string) (*ValidatedToken, error)
 }
 
-type tokenValidator interface {
-	ValidateToken(ctx context.Context, tokenString string) (any, error)
-}
-
 var _ Validator = (*MultiIssuerValidator)(nil)
 
 // MultiIssuerValidator routes each token to the issuers whose URL equals its
@@ -76,10 +76,11 @@ type MultiIssuerValidator struct {
 }
 
 type issuer struct {
-	cfg       IssuerConfig
-	alg       string
-	validator tokenValidator
-	cache     *keyCache
+	cfg    IssuerConfig
+	alg    jwa.SignatureAlgorithm
+	url    string
+	verify func(raw []byte, set jwk.Set) error
+	cache  *keyCache
 }
 
 var permittedAlgorithms = map[string]bool{
@@ -158,8 +159,14 @@ func newIssuer(cfg IssuerConfig, seen map[string]bool) (*issuer, error) {
 	if seen[cfg.Name] {
 		return nil, fmt.Errorf("jwtauth: duplicate issuer name %q", cfg.Name)
 	}
-	if cfg.IssuerURL == nil {
+	if cfg.IssuerURL == nil || cfg.IssuerURL.String() == "" {
 		return nil, fmt.Errorf("jwtauth: issuer %q: issuer URL is required", cfg.Name)
+	}
+	if len(cfg.Audience) == 0 {
+		return nil, fmt.Errorf("jwtauth: issuer %q: audience is required", cfg.Name)
+	}
+	if slices.Contains(cfg.Audience, "") {
+		return nil, fmt.Errorf("jwtauth: issuer %q: audience must not be empty", cfg.Name)
 	}
 	alg := cfg.Algorithm
 	if alg == "" {
@@ -168,33 +175,54 @@ func newIssuer(cfg IssuerConfig, seen map[string]bool) (*issuer, error) {
 	if !permittedAlgorithms[alg] {
 		return nil, fmt.Errorf("jwtauth: issuer %q: algorithm %q is not supported", cfg.Name, cfg.Algorithm)
 	}
-	v, err := validator.New(
-		validator.WithKeyFunc(keySetFromContext),
-		validator.WithAlgorithm(validator.SignatureAlgorithm(alg)),
-		validator.WithIssuer(cfg.IssuerURL.String()),
-		validator.WithAudiences(cfg.Audience),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("jwtauth: issuer %q: %w", cfg.Name, err)
+	a, _ := jwa.LookupSignatureAlgorithm(alg)
+	is := &issuer{cfg: cfg, alg: a, url: cfg.IssuerURL.String()}
+	is.verify = is.verifySignature
+	return is, nil
+}
+
+var errKeyAlgorithm = errors.New("jwtauth: the key algorithm is not the issuer algorithm")
+
+// verifySignature checks the signature with the key of the set that jwx
+// selects by the token kid. jwx verifies with the alg of the key when the key
+// has one, so a key with a different alg is refused.
+func (is *issuer) verifySignature(raw []byte, set jwk.Set) error {
+	var used jwk.Key
+	if _, err := jws.Verify(raw, jws.WithCompact(), jws.WithKeyUsed(&used),
+		jws.WithKeySet(set, jws.WithUseDefault(true), jws.WithInferAlgorithmFromKey(true))); err != nil {
+		return err
 	}
-	return &issuer{cfg: cfg, alg: alg, validator: v}, nil
+	if alg, ok := used.Algorithm(); ok && alg.String() != is.alg.String() {
+		return errKeyAlgorithm
+	}
+	return nil
 }
 
 // Validate verifies rawToken with the issuers whose URL equals its iss claim.
 // Each failure is a *ValidationError.
+//
+// It decodes the claims once, selects the issuers by the parsed iss, then each
+// issuer verifies the signature with its keys and validates the parsed claims.
 func (m *MultiIssuerValidator) Validate(ctx context.Context, rawToken string) (*ValidatedToken, error) {
-	ti, err := parseUnverified(rawToken)
+	raw := []byte(rawToken)
+	msg, err := jws.Parse(raw, jws.WithCompact())
 	if err != nil {
 		return nil, &ValidationError{Code: ErrMalformed}
 	}
-	cands := m.byURL[ti.iss]
-	if ti.iss == "" || len(cands) == 0 {
+	claims := jwt.New()
+	if err := json.Unmarshal(msg.Payload(), claims); err != nil {
+		return nil, &ValidationError{Code: ErrMalformed}
+	}
+	iss, _ := claims.Issuer()
+	cands := m.byURL[iss]
+	if iss == "" || len(cands) == 0 {
 		return nil, &ValidationError{Code: ErrNoMatch}
 	}
+	hdr := msg.Signatures()[0].ProtectedHeaders()
 	deadline := time.Now().Add(m.maxWait)
 	var worst *ValidationError
 	for _, is := range cands {
-		tok, verr := is.validate(ctx, rawToken, &ti, deadline)
+		tok, verr := is.validate(ctx, raw, hdr, claims, deadline)
 		if verr == nil {
 			return tok, nil
 		}
@@ -210,27 +238,36 @@ func (m *MultiIssuerValidator) Prefetch(ctx context.Context) {
 	}
 }
 
-func (is *issuer) validate(ctx context.Context, raw string, ti *tokenInfo, deadline time.Time) (*ValidatedToken, *ValidationError) {
-	if ti.alg != is.alg {
+func (is *issuer) validate(ctx context.Context, raw []byte, hdr jws.Headers, claims jwt.Token, deadline time.Time) (*ValidatedToken, *ValidationError) {
+	if alg, ok := hdr.Algorithm(); !ok || alg != is.alg {
 		return nil, &ValidationError{Code: ErrInvalid, Issuer: is.cfg.Name}
 	}
-	set, verr := is.cache.keys(ctx, ti.kid, ti.hasKID, deadline)
+	kid, hasKID := hdr.KeyID()
+	set, verr := is.cache.keys(ctx, kid, hasKID, deadline)
 	if verr != nil {
 		verr.Issuer = is.cfg.Name
 		return nil, verr
 	}
-	res, err := is.validator.ValidateToken(context.WithValue(ctx, keySetKey{}, set), raw)
-	if err != nil {
-		if ti.hasExp && time.Now().After(ti.exp) {
+	if is.verify(raw, set) != nil || jwt.Validate(claims, jwt.WithIssuer(is.url)) != nil || !is.audienceMatches(claims) {
+		if exp, ok := claims.Expiration(); ok && time.Now().After(exp) {
 			return nil, &ValidationError{Code: ErrExpired, Issuer: is.cfg.Name}
 		}
 		return nil, &ValidationError{Code: ErrInvalid, Issuer: is.cfg.Name}
 	}
-	vc, ok := res.(*validator.ValidatedClaims)
-	if !ok {
-		return nil, &ValidationError{Code: ErrInvalid, Issuer: is.cfg.Name}
+	sub, _ := claims.Subject()
+	return &ValidatedToken{Subject: sub, MatchedIssuer: is.cfg.Name}, nil
+}
+
+// audienceMatches reports whether the token aud contains one of the issuer
+// audiences.
+func (is *issuer) audienceMatches(claims jwt.Token) bool {
+	auds, _ := claims.Audience()
+	for _, a := range auds {
+		if slices.Contains(is.cfg.Audience, a) {
+			return true
+		}
 	}
-	return &ValidatedToken{Subject: vc.RegisteredClaims.Subject, MatchedIssuer: is.cfg.Name}, nil
+	return false
 }
 
 var classRank = map[ErrCode]int{
@@ -246,16 +283,4 @@ func higher(cur, next *ValidationError) *ValidationError {
 		return next
 	}
 	return cur
-}
-
-type keySetKey struct{}
-
-var errNoKeySet = errors.New("jwtauth: no key set in context")
-
-func keySetFromContext(ctx context.Context) (any, error) {
-	s, _ := ctx.Value(keySetKey{}).(jwk.Set)
-	if s == nil {
-		return nil, errNoKeySet
-	}
-	return s, nil
 }

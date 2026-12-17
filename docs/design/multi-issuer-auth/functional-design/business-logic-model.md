@@ -244,7 +244,7 @@ Make the times of a snapshot only from `c.now()` and `Add`. Do not store the res
 4. For each `IssuerConfig`, in sequence:
    1. Examine `Name` (not empty, not a duplicate), `IssuerURL` (not nil, not empty), `Audience` (at least one value, no empty value), and `Algorithm` (BR-MIA-35). Return the errors of interface specification section 8.3.
    2. `prov, err := jwks.NewProvider(jwks.WithIssuerURL(cfg.IssuerURL), jwks.WithCustomClient(client))`.
-   3. Keep the values of this issuer in its `issuer` value: the `jwa.SignatureAlgorithm` of `Algorithm`, `IssuerURL.String()`, and `Audience` (BR-MIA-39). Set `verify` to `verifySignature`.
+   3. Keep the values of this issuer in its `issuer` value: the `jwa.SignatureAlgorithm` of `Algorithm`, `IssuerURL.String()`, and `Audience` (BR-MIA-39). Set `verify` to the method value `is.verifySignature`.
    4. Make the `keyCache` with `fetch: prov.KeyFunc`.
    5. Append to `ordered` and to `byURL[cfg.IssuerURL.String()]`.
 
@@ -305,12 +305,20 @@ Each `ValidationError` from step 1, 2, or 4 has `Issuer: is.cfg.Name`.
 The signature check:
 
 ```go
-func verifySignature(raw []byte, set jwk.Set) error {
-	_, err := jws.Verify(raw, jws.WithCompact(),
-		jws.WithKeySet(set, jws.WithUseDefault(true), jws.WithInferAlgorithmFromKey(true)))
-	return err
+func (is *issuer) verifySignature(raw []byte, set jwk.Set) error {
+	var used jwk.Key
+	if _, err := jws.Verify(raw, jws.WithCompact(), jws.WithKeyUsed(&used),
+		jws.WithKeySet(set, jws.WithUseDefault(true), jws.WithInferAlgorithmFromKey(true))); err != nil {
+		return err
+	}
+	if alg, ok := used.Algorithm(); ok && alg.String() != is.alg.String() {
+		return errKeyAlgorithm
+	}
+	return nil
 }
 ```
+
+jwx verifies with the `alg` of the key when the key has one (tech-stack decisions, section 1a). The check of `used` makes the issuer algorithm the only algorithm that can pass (BR-MIA-39 step 2).
 
 *Reason: the signature check uses exactly the set that step 2 examined. A second `cur.Load()` can see a newer snapshot, and then the classification of step 2 and the result of step 3 can disagree.*
 

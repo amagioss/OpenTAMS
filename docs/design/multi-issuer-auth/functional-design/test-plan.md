@@ -329,7 +329,7 @@ The change breaks or replaces these tests of the current code. Change them in th
 - Then: `ErrNoMatch`. No hits.
 - Rules: BR-MIA-32.
 
-**TC-MIA-048: Malformed tokens.** Unit, `pkg/jwtauth`. Rows: `a.b`, `a.b.c.d`, a header that is not base64url (`%%%`), a header with `=` padding, header `not-json`, header `null`, header `[]`, payload `null`, `"iss": 5`, `"kid": 5`, `"alg": 5`, `"alg": null`, `"alg": ""`, `"typ": 5`, and, in a token signed by F1, `"aud": null`, `"exp": null`, `"exp": true`, `"nbf": null`, `"iat": null`, and `"jti": 5`.
+**TC-MIA-048: Malformed tokens.** Unit, `pkg/jwtauth`. Rows: `a.b`, `a.b.c.d`, a header that is not base64 (`%%%`), header `not-json`, header `null`, header `[]`, payload `null`, `"iss": 5`, `"kid": 5`, `"alg": 5`, `"alg": null`, `"alg": ""`, `"typ": 5`, and, in a token signed by F1, `"aud": null`, `"exp": null`, `"exp": true`, `"nbf": null`, `"iat": null`, and `"jti": 5`.
 - Then: each gives `ErrMalformed`, `Issuer = ""`. No hits on F1 (0 discovery and 0 JWKS requests).
 - Rules: BR-MIA-32. NFR-MIA-P4.
 
@@ -353,6 +353,8 @@ The change breaks or replaces these tests of the current code. Change them in th
   - F4 with `exp = time.Now()-1m`.
   - F4 with `"exp": "1"` (jwx reads a string with a number as a time).
   - F4 with `exp` an RFC 3339 string one minute in the past.
+  - F4 with `exp = time.Now()-1m` and `aud = "other"`.
+  - F4 with `exp = time.Now()-1m` and a signature that is not valid.
 - Then: each gives `ErrExpired`, `Issuer = <name>`.
 - Rules: BR-MIA-33, BR-MIA-92.
 
@@ -404,6 +406,15 @@ The change breaks or replaces these tests of the current code. Change them in th
   - `aud = ["other", "x"]`: `ErrInvalid`, `Issuer = "a"`.
   - `aud = []`: `ErrInvalid`, `Issuer = "a"`.
 - Rules: BR-MIA-39.
+
+**TC-MIA-060: The signature check uses the algorithm of the issuer, whatever `alg` the key has.** Unit, `pkg/jwtauth`.
+- Given: F1 with a JWKS body from `SetJWKSBody` that has one key with `kid` `k1`. Issuer `a` with `RS256`. Each token has the header `{"alg":"RS256","kid":"k1"}`.
+- Rows:
+  - An RSA key without `alg`, a token signed with RS256 by that key: success.
+  - An RSA key with `"alg": "PS256"`, a token signed with PS256 by that key: `ErrInvalid`, `Issuer = "a"`.
+  - An `oct` key with `"alg": "HS256"`, a token signed with HMAC-SHA256 and that secret: `ErrInvalid`, `Issuer = "a"`.
+  - An `oct` key without `alg`, the same HMAC token: `ErrInvalid`, `Issuer = "a"`.
+- Rules: BR-MIA-35, BR-MIA-39, BR-MIA-91.
 
 ## 4. Key cache (`pkg/jwtauth`, unit)
 
@@ -942,11 +953,11 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 | BR-MIA-32 | 045, 047, 048, 052, 054, 192 |
 | BR-MIA-33 | 052, 053 |
 | BR-MIA-34 | 049, 050, 058 |
-| BR-MIA-35 | 040, 041, 057 |
+| BR-MIA-35 | 040, 041, 057, 060 |
 | BR-MIA-36 | 056 |
 | BR-MIA-37 | 042, 043, 051, 054, 056 |
 | BR-MIA-38 | 055, 057 |
-| BR-MIA-39 | 040, 054, 057, 059 |
+| BR-MIA-39 | 040, 054, 057, 059, 060 |
 | BR-MIA-40 | 049, 098 |
 | BR-MIA-41 | 084, 092, 093 |
 | BR-MIA-42 | 071, 072, 073, 085, 099 |
@@ -983,7 +994,7 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 | BR-MIA-85 | 179 |
 | BR-MIA-88 | 161 |
 | BR-MIA-90 | 200, 201 |
-| BR-MIA-91 | 041, 201 |
+| BR-MIA-91 | 041, 060, 201 |
 | BR-MIA-92 | 052, 117 |
 
 ### 12.2 Requirements and acceptance criteria

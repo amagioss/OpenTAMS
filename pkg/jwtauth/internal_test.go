@@ -235,14 +235,14 @@ func Test_TC_MIA_073_ExpiredLogOncePerKeySet(t *testing.T) {
 	assert.Equal(t, 2, expired())
 }
 
-type countingValidator struct {
-	inner tokenValidator
+type countingVerifier struct {
+	inner func([]byte, jwk.Set) error
 	calls atomic.Int64
 }
 
-func (c *countingValidator) ValidateToken(ctx context.Context, token string) (any, error) {
+func (c *countingVerifier) verify(raw []byte, set jwk.Set) error {
 	c.calls.Add(1)
-	return c.inner.ValidateToken(ctx, token)
+	return c.inner(raw, set)
 }
 
 // TC-MIA-192: unknown and malformed tokens do no signature check
@@ -257,10 +257,10 @@ func Test_TC_MIA_192_UnknownAndMalformedNoSignatureCheck(t *testing.T) {
 	other := jwtauthtest.NewIdP(t)
 	v, err := NewWithOptions(issuers, WithHTTPClient(client))
 	require.NoError(t, err)
-	counters := make([]*countingValidator, 0, len(v.ordered))
+	counters := make([]*countingVerifier, 0, len(v.ordered))
 	for _, is := range v.ordered {
-		cv := &countingValidator{inner: is.validator}
-		is.validator = cv
+		cv := &countingVerifier{inner: is.verify}
+		is.verify = cv.verify
 		counters = append(counters, cv)
 	}
 	unknown := tokenOf(other, "k1")

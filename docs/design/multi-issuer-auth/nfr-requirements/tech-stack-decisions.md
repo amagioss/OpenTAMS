@@ -20,7 +20,7 @@ status: Proposed
 
 ## 1a. jwx v3 parse and checks
 
-*Decision: call jwx directly. Parse the token one time, select the issuer by the parsed `iss`, verify with `jws.Verify`, and examine the claims with `jwt.Validate` (BR-MIA-30, BR-MIA-39).*
+*Decision: call jwx directly. Decode the claims one time, select the issuer by the parsed `iss`, verify with `jws.Verify`, and examine the claims with `jwt.Validate` (BR-MIA-30, BR-MIA-39).*
 
 This is the replacement that jwx gives for the `jwt.WithKeySetProvider` of jwx v2 (`Changes-v2.md:365-375`, and the example `Example_jwt_parse_with_key_provider_use_token` in `docs/01-jwt.md`). Nimbus has the same pattern (`JWTClaimsSetAwareJWSKeySelector`, recommended in the Spring Security documentation for multi-tenancy).
 
@@ -31,6 +31,9 @@ Facts that the design depends on (v3.0.13, verified in the module source):
 | `jws.Parse` with `jws.WithCompact()` accepts only the compact serialization | `jws/jws.go:265-321` | BR-MIA-30, BR-MIA-32 |
 | `jwt.Parse` guesses the format with one more JSON decode, and a payload with JWS members is read as a JWS | `jwt/jwt.go:332`, `format.go:52-100` | The claims are decoded with `json.Unmarshal` into `jwt.New()`, the call that `jwt.ParseString` makes after a verification |
 | `jws.WithKeySet` with `WithUseDefault(true)` and `WithInferAlgorithmFromKey(true)` selects the key by `kid`, or the only key of the set for a token with no `kid` | `jws/key_provider.go:112-207` | BR-MIA-52, BR-MIA-91 |
+| When a key of the set has an `alg`, `jws.WithKeySet` verifies with that `alg`, not with the `alg` of the header | `jws/key_provider.go:120-126` | BR-MIA-39 step 2: `jws.WithKeyUsed` gives the key, and a key `alg` that is not the issuer algorithm is refused (TC-MIA-060). Without this, a JWKS key with `"alg": "HS256"` or `"PS256"` overrides the algorithm of the issuer. |
+| `jws.Verify` parses the token again, and signs over the decoded header and payload, encoded again with base64url without padding | `jws/verify_context.go:109`, `:140-155` | BR-MIA-30: the claims are decoded one time, the JWS is parsed two times |
+| The base64 decoder of jwx accepts padded and standard base64 | `internal/base64/base64.go:88-133` | BR-MIA-32: one token can have more than one string form |
 | `jwt.Validate` examines `iat`, `exp`, and `nbf` by default, with a clock skew of 0 | `jwt/validate.go:53-63` | BR-MIA-39, same skew as v2 |
 | The verifier converts a `jwk.Key` to a raw key on each call | `jws/jwsbb/verify.go:64`, `internal/keyconv/keyconv.go:45-52` | The cost of NFR-MIA-P1. Nimbus also converts on each call (`JWSVerificationKeySelector.selectJWSKeys`). |
 | A `NumericDate` accepts a number, or a string with a number or an RFC 3339 time | `jwt/internal/types/date.go:62-72`, `:110-131` | BR-MIA-32 (`expired`) |
@@ -52,6 +55,7 @@ Results of the parse for the edge cases (measured with the fake IdP, TC-MIA-047,
 | `exp` | `true` | `malformed` |
 | `exp` | `"1"` | `expired` |
 | `jti` | a number | `malformed` |
+| A part | `=` padding, or the standard base64 alphabet | the same result as the part without them |
 
 ## 2. go-jwt-middleware v3
 
