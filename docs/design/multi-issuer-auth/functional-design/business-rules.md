@@ -1,7 +1,7 @@
 ---
 unit: M6 internal/auth, pkg/jwtauth, internal/config, internal/httpx/middleware, Helm chart
 stage: Functional Design
-status: Proposed
+status: Complete
 ---
 
 # Business Rules — multiple internal JWT issuers

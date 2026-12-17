@@ -1,7 +1,7 @@
 ---
 unit: M6 internal/auth, pkg/jwtauth, internal/config, internal/httpx/middleware, Helm chart
 stage: NFR Requirements
-status: Proposed
+status: Complete
 ---
 
 # Requirements — multiple internal JWT issuers (FURPS)
