@@ -28,7 +28,7 @@ func get(t *testing.T, c *http.Client, url string) (status int, header http.Head
 	return resp.StatusCode, resp.Header, body
 }
 
-func fetchJWKS(t *testing.T, p *IdP) jwk.Set {
+func fetchJWKS(t *testing.T, p *IDP) jwk.Set {
 	t.Helper()
 	status, _, body := get(t, p.Client(), p.IssuerURL()+jwksPath)
 	require.Equal(t, http.StatusOK, status)
@@ -59,7 +59,7 @@ func decodeSegment(t *testing.T, seg string) map[string]any {
 }
 
 func TestIdP_DiscoveryDocument(t *testing.T) {
-	p := NewIdP(t)
+	p := NewIDP(t)
 	status, hdr, body := get(t, p.Client(), p.IssuerURL()+discoveryPath)
 	require.Equal(t, http.StatusOK, status)
 	assert.Contains(t, hdr.Get("Content-Type"), "application/json")
@@ -72,7 +72,7 @@ func TestIdP_DiscoveryDocument(t *testing.T) {
 }
 
 func TestIdP_PlainHTTPAdvertisesHTTP(t *testing.T) {
-	p := NewIdP(t, PlainHTTP())
+	p := NewIDP(t, PlainHTTP())
 	assert.True(t, strings.HasPrefix(p.IssuerURL(), "http://"))
 	_, _, body := get(t, p.Client(), p.IssuerURL()+discoveryPath)
 	var doc map[string]any
@@ -81,13 +81,13 @@ func TestIdP_PlainHTTPAdvertisesHTTP(t *testing.T) {
 }
 
 func TestIdP_UnknownPathIsNotFound(t *testing.T) {
-	p := NewIdP(t)
+	p := NewIDP(t)
 	status, _, _ := get(t, p.Client(), p.IssuerURL()+"/other")
 	assert.Equal(t, http.StatusNotFound, status)
 }
 
 func TestIdP_JWKSFollowsAddAndRemove(t *testing.T) {
-	p := NewIdP(t)
+	p := NewIDP(t)
 	assert.Equal(t, []string{"k1"}, kids(t, fetchJWKS(t, p)))
 
 	k2 := p.AddKey("")
@@ -103,7 +103,7 @@ func TestIdP_JWKSFollowsAddAndRemove(t *testing.T) {
 }
 
 func TestIdP_JWKSKeyMetadata(t *testing.T) {
-	p := NewIdP(t)
+	p := NewIDP(t)
 	p.AddKey("PS384")
 	set := fetchJWKS(t, p)
 	key, ok := set.Key(1)
@@ -116,7 +116,7 @@ func TestIdP_JWKSKeyMetadata(t *testing.T) {
 
 func TestIdP_SignedTokensVerifyAgainstPublishedKey(t *testing.T) {
 	algs := []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"}
-	p := NewIdP(t)
+	p := NewIDP(t)
 	for _, alg := range algs {
 		t.Run(alg, func(t *testing.T) {
 			kid := p.AddKey(alg)
@@ -141,7 +141,7 @@ func TestIdP_SignedTokensVerifyAgainstPublishedKey(t *testing.T) {
 }
 
 func TestIdP_ECDSASignatureIsRawFixedSize(t *testing.T) {
-	p := NewIdP(t)
+	p := NewIDP(t)
 	sizes := map[string]int{"ES256": 64, "ES384": 96, "ES512": 132}
 	for alg, size := range sizes {
 		kid := p.AddKey(alg)
@@ -155,7 +155,7 @@ func TestIdP_ECDSASignatureIsRawFixedSize(t *testing.T) {
 }
 
 func TestIdP_SignHeaderOverrides(t *testing.T) {
-	p := NewIdP(t)
+	p := NewIDP(t)
 	claims := map[string]any{"sub": "x"}
 
 	t.Run("override alg and kid", func(t *testing.T) {
@@ -182,7 +182,7 @@ func TestIdP_SignHeaderOverrides(t *testing.T) {
 }
 
 func TestIdP_SignWithUnpublishedKey(t *testing.T) {
-	p := NewIdP(t)
+	p := NewIDP(t)
 	other, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 	tok := p.SignWith(other, "RS256", "k1", map[string]any{"sub": "x"}, nil)
@@ -200,7 +200,7 @@ func TestIdP_SignWithUnpublishedKey(t *testing.T) {
 }
 
 func TestIdP_HitCounters(t *testing.T) {
-	p := NewIdP(t)
+	p := NewIDP(t)
 	assert.EqualValues(t, 0, p.DiscoveryHits())
 	assert.EqualValues(t, 0, p.JWKSHits())
 	get(t, p.Client(), p.IssuerURL()+discoveryPath)
@@ -211,7 +211,7 @@ func TestIdP_HitCounters(t *testing.T) {
 }
 
 func TestIdP_GateHoldsAndReleases(t *testing.T) {
-	p := NewIdP(t)
+	p := NewIDP(t)
 	release := p.Gate()
 
 	done := make(chan int, 2)
@@ -251,7 +251,7 @@ func TestIdP_GateHoldsAndReleases(t *testing.T) {
 
 func TestIdP_GateReleasedOnCleanup(t *testing.T) {
 	t.Run("inner", func(t *testing.T) {
-		p := NewIdP(t)
+		p := NewIDP(t)
 		p.Gate()
 		go func() {
 			resp, err := p.Client().Get(p.IssuerURL() + jwksPath)
@@ -264,7 +264,7 @@ func TestIdP_GateReleasedOnCleanup(t *testing.T) {
 }
 
 func TestIdP_FailJWKS(t *testing.T) {
-	p := NewIdP(t)
+	p := NewIDP(t)
 	p.FailJWKS(http.StatusServiceUnavailable)
 	status, _, _ := get(t, p.Client(), p.IssuerURL()+jwksPath)
 	assert.Equal(t, http.StatusServiceUnavailable, status)
@@ -277,7 +277,7 @@ func TestIdP_FailJWKS(t *testing.T) {
 }
 
 func TestIdP_FailDiscovery(t *testing.T) {
-	p := NewIdP(t)
+	p := NewIDP(t)
 	p.FailDiscovery(http.StatusBadGateway, []byte("boom"))
 	status, _, body := get(t, p.Client(), p.IssuerURL()+discoveryPath)
 	assert.Equal(t, http.StatusBadGateway, status)
@@ -289,7 +289,7 @@ func TestIdP_FailDiscovery(t *testing.T) {
 }
 
 func TestIdP_SetJWKSBody(t *testing.T) {
-	p := NewIdP(t)
+	p := NewIDP(t)
 	p.SetJWKSBody([]byte(`not json`))
 	_, _, body := get(t, p.Client(), p.IssuerURL()+jwksPath)
 	assert.Equal(t, "not json", string(body))
@@ -298,7 +298,7 @@ func TestIdP_SetJWKSBody(t *testing.T) {
 }
 
 func TestIdP_SetDiscoveryIssuerAndJWKSURI(t *testing.T) {
-	p := NewIdP(t)
+	p := NewIDP(t)
 	p.SetDiscoveryIssuer("https://other.example")
 	p.SetJWKSURI("http://insecure.example/jwks")
 	_, _, body := get(t, p.Client(), p.IssuerURL()+discoveryPath)
@@ -309,7 +309,7 @@ func TestIdP_SetDiscoveryIssuerAndJWKSURI(t *testing.T) {
 }
 
 func TestIdP_SetHeader(t *testing.T) {
-	p := NewIdP(t)
+	p := NewIDP(t)
 	p.SetHeader("Cache-Control", "max-age=600")
 	_, hdr, _ := get(t, p.Client(), p.IssuerURL()+discoveryPath)
 	assert.Equal(t, "max-age=600", hdr.Get("Cache-Control"))
@@ -319,7 +319,7 @@ func TestIdP_SetHeader(t *testing.T) {
 
 func TestIdP_SharedClientTrustsCertificate(t *testing.T) {
 	plain := &http.Client{}
-	p := NewIdP(t, SharedClient(plain))
+	p := NewIDP(t, SharedClient(plain))
 	status, _, _ := get(t, plain, p.IssuerURL()+discoveryPath)
 	assert.Equal(t, http.StatusOK, status)
 
@@ -329,7 +329,7 @@ func TestIdP_SharedClientTrustsCertificate(t *testing.T) {
 }
 
 func TestIdP_CloseStopsServer(t *testing.T) {
-	p := NewIdP(t)
+	p := NewIDP(t)
 	p.Close()
 	p.Close()
 	_, err := p.Client().Get(p.IssuerURL() + jwksPath)

@@ -570,32 +570,32 @@ Put `f.AppErr` on the gin context, not `f`. `ErrorHandler` then works without a 
 A fake OIDC IdP for tests. It is in `pkg/` because tests in `pkg/jwtauth` cannot import `internal/`, and tests in `internal/auth` and `internal/httpx/middleware` need it too. It is not a production package. Only `_test.go` files import it.
 
 ```go
-type IdP struct{ /* httptest.Server, keys, counters, gate */ }
+type IDP struct{ /* httptest.Server, keys, counters, gate */ }
 
-func NewIdP(t testing.TB, opts ...IdPOption) *IdP // registers t.Cleanup; one RS256 key "k1"
-func PlainHTTP() IdPOption                         // httptest.NewServer, for New() with the default client
-func SharedClient(c *http.Client) IdPOption        // add this server's certificate to c's root pool
+func NewIDP(t testing.TB, opts ...IDPOption) *IDP // registers t.Cleanup; one RS256 key "k1"
+func PlainHTTP() IDPOption                         // httptest.NewServer, for New() with the default client
+func SharedClient(c *http.Client) IDPOption        // add this server's certificate to c's root pool
 
-func (p *IdP) IssuerURL() string                   // https://127.0.0.1:<port>
-func (p *IdP) Client() *http.Client                // trusts the test certificate
-func (p *IdP) AddKey(alg string) (kid string)      // "" means RS256; also PS256, ES256, EdDSA, and more
-func (p *IdP) RemoveKey(kid string)
-func (p *IdP) Sign(kid string, claims map[string]any, header map[string]any) string
-func (p *IdP) SignWith(key crypto.Signer, alg, kid string, claims, header map[string]any) string // key not published
-func (p *IdP) DiscoveryHits() int64
-func (p *IdP) JWKSHits() int64                     // requests received, including waiting ones
-func (p *IdP) JWKSWaiting() int64                  // requests held by the gate now
-func (p *IdP) Gate() (release func())             // the next JWKS requests block until release
-func (p *IdP) FailJWKS(status int)                 // 0 turns failure off
-func (p *IdP) FailDiscovery(status int, body []byte)
-func (p *IdP) SetJWKSBody(b []byte)                // raw body, for size and parse tests; nil restores
-func (p *IdP) SetDiscoveryIssuer(iss string)       // for the issuer-mismatch test
-func (p *IdP) SetJWKSURI(uri string)               // for the http jwks_uri test
-func (p *IdP) SetHeader(key, value string)         // added to discovery and JWKS responses
-func (p *IdP) Close()                              // stop the server now
+func (p *IDP) IssuerURL() string                   // https://127.0.0.1:<port>
+func (p *IDP) Client() *http.Client                // trusts the test certificate
+func (p *IDP) AddKey(alg string) (kid string)      // "" means RS256; also PS256, ES256, EdDSA, and more
+func (p *IDP) RemoveKey(kid string)
+func (p *IDP) Sign(kid string, claims map[string]any, header map[string]any) string
+func (p *IDP) SignWith(key crypto.Signer, alg, kid string, claims, header map[string]any) string // key not published
+func (p *IDP) DiscoveryHits() int64
+func (p *IDP) JWKSHits() int64                     // requests received, including waiting ones
+func (p *IDP) JWKSWaiting() int64                  // requests held by the gate now
+func (p *IDP) Gate() (release func())             // the next JWKS requests block until release
+func (p *IDP) FailJWKS(status int)                 // 0 turns failure off
+func (p *IDP) FailDiscovery(status int, body []byte)
+func (p *IDP) SetJWKSBody(b []byte)                // raw body, for size and parse tests; nil restores
+func (p *IDP) SetDiscoveryIssuer(iss string)       // for the issuer-mismatch test
+func (p *IDP) SetJWKSURI(uri string)               // for the http jwks_uri test
+func (p *IDP) SetHeader(key, value string)         // added to discovery and JWKS responses
+func (p *IDP) Close()                              // stop the server now
 ```
 
-Key IDs: `NewIdP` makes the key `k1`. Each `AddKey` makes the next ID in sequence: `k2`, `k3`, and more. `RemoveKey` does not free an ID. `AddKey("")` makes an RS256 key. Tests that need the ID of a new key use the return value of `AddKey`.
+Key IDs: `NewIDP` makes the key `k1`. Each `AddKey` makes the next ID in sequence: `k2`, `k3`, and more. `RemoveKey` does not free an ID. `AddKey("")` makes an RS256 key. Tests that need the ID of a new key use the return value of `AddKey`.
 
 `Sign` sets `alg` from the key and `kid` from the argument. A `header` entry overrides them. A `nil` value removes the header field. `Sign` and `SignWith` build the compact JWS by hand: encode the header JSON and the claims JSON with `base64.RawURLEncoding`, join them with `.`, sign this text with the private key and the algorithm of the key, and append the encoded signature. Do not use `jws.Sign` of jwx for tokens: it always sets `alg` from the signing algorithm (`jws/signature_builder.go:60`) and `kid` from the key (`:64-69`), so a test cannot make a token with a wrong or absent `alg` (TC-MIA-055) or a `kid` that is not the key ID. Use the jwx v3 `jwk` package to build the JWKS.
 
@@ -603,7 +603,7 @@ Rules:
 
 - Use `httptest.NewTLSServer`, so the discovery document can have an `https` `jwks_uri` (BR-MIA-43).
 - Each `RemoveKey`, `AddKey`, and `SetJWKSBody` builds a new JWKS document. The server never changes a document that a response uses.
-- `Gate` holds requests on a channel. `NewIdP` registers the release in `t.Cleanup` after the server close, so the release runs first (cleanups run in reverse sequence).
+- `Gate` holds requests on a channel. `NewIDP` registers the release in `t.Cleanup` after the server close, so the release runs first (cleanups run in reverse sequence).
 - A handler never calls `t.Fatal`, `t.FailNow`, or `require`. A handler that finds a fault uses `t.Errorf`.
 
 ## 8. `internal/httpx/health`

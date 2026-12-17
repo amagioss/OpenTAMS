@@ -63,7 +63,7 @@ func mustURL(t testing.TB, raw string) *url.URL {
 	return u
 }
 
-func issuerOf(t testing.TB, name string, idp *jwtauthtest.IdP, audience ...string) IssuerConfig {
+func issuerOf(t testing.TB, name string, idp *jwtauthtest.IDP, audience ...string) IssuerConfig {
 	t.Helper()
 	if len(audience) == 0 {
 		audience = []string{"opentams"}
@@ -73,7 +73,7 @@ func issuerOf(t testing.TB, name string, idp *jwtauthtest.IdP, audience ...strin
 
 // claimsOf gives the claims of fixture F4. Each entry of extra overrides one
 // claim; a nil value removes it.
-func claimsOf(idp *jwtauthtest.IdP, extra map[string]any) map[string]any {
+func claimsOf(idp *jwtauthtest.IDP, extra map[string]any) map[string]any {
 	now := time.Now()
 	c := map[string]any{
 		"iss": idp.IssuerURL(),
@@ -93,13 +93,13 @@ func claimsOf(idp *jwtauthtest.IdP, extra map[string]any) map[string]any {
 }
 
 // tokenOf is fixture F4 signed by kid.
-func tokenOf(idp *jwtauthtest.IdP, kid string) string {
+func tokenOf(idp *jwtauthtest.IDP, kid string) string {
 	return idp.Sign(kid, claimsOf(idp, nil), nil)
 }
 
 // cacheEnv is one F1 IdP with an issuer "a", F2, F3, and F7.
 type cacheEnv struct {
-	idp  *jwtauthtest.IdP
+	idp  *jwtauthtest.IDP
 	clk  *testClock
 	logs *observer.ObservedLogs
 	v    *MultiIssuerValidator
@@ -107,11 +107,11 @@ type cacheEnv struct {
 
 func newCacheEnv(t *testing.T, opts ...Option) *cacheEnv {
 	t.Helper()
-	idp := jwtauthtest.NewIdP(t)
+	idp := jwtauthtest.NewIDP(t)
 	return newCacheEnvFor(t, idp, idp.Client(), opts...)
 }
 
-func newCacheEnvFor(t *testing.T, idp *jwtauthtest.IdP, client *http.Client, opts ...Option) *cacheEnv {
+func newCacheEnvFor(t *testing.T, idp *jwtauthtest.IDP, client *http.Client, opts ...Option) *cacheEnv {
 	t.Helper()
 	clk := newTestClock()
 	log, logs := newLogs()

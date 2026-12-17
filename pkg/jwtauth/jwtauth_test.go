@@ -24,7 +24,7 @@ import (
 	"github.com/amagioss/opentams/pkg/jwtauth/jwtauthtest"
 )
 
-func hitsOf(idps ...*jwtauthtest.IdP) int64 {
+func hitsOf(idps ...*jwtauthtest.IDP) int64 {
 	var n int64
 	for _, p := range idps {
 		n += p.JWKSHits() + p.DiscoveryHits()
@@ -114,7 +114,7 @@ func Test_TC_MIA_041_EachAlgorithmVerifies(t *testing.T) {
 	}
 	for _, a := range algs {
 		t.Run(a.name, func(t *testing.T) {
-			idp := jwtauthtest.NewIdP(t)
+			idp := jwtauthtest.NewIDP(t)
 			kid := idp.AddKey(a.key)
 			idp.RemoveKey("k1")
 			cfg := issuerOf(t, "a", idp)
@@ -150,7 +150,7 @@ func Test_TC_MIA_041_EachAlgorithmVerifies(t *testing.T) {
 func Test_TC_MIA_042_ZeroIssuers(t *testing.T) {
 	v, err := NewWithOptions(nil)
 	require.NoError(t, err)
-	idp := jwtauthtest.NewIdP(t)
+	idp := jwtauthtest.NewIDP(t)
 	_, err = v.Validate(context.Background(), tokenOf(idp, "k1"))
 	requireCode(t, err, ErrNoMatch)
 	_, err = v.Validate(context.Background(), "abc")
@@ -159,7 +159,7 @@ func Test_TC_MIA_042_ZeroIssuers(t *testing.T) {
 
 // TC-MIA-043: New and NewWithOptions agree
 func Test_TC_MIA_043_NewAndNewWithOptionsAgree(t *testing.T) {
-	idp := jwtauthtest.NewIdP(t, jwtauthtest.PlainHTTP())
+	idp := jwtauthtest.NewIDP(t, jwtauthtest.PlainHTTP())
 	cfg := issuerOf(t, "a", idp)
 	v1, err := New(time.Minute, cfg)
 	require.NoError(t, err)
@@ -174,12 +174,12 @@ func Test_TC_MIA_043_NewAndNewWithOptionsAgree(t *testing.T) {
 	assert.Equal(t, &ValidatedToken{Subject: "svc-a", MatchedIssuer: "a"}, t1)
 }
 
-func threeIDPs(t *testing.T) (client *http.Client, a, b, c *jwtauthtest.IdP) {
+func threeIDPs(t *testing.T) (client *http.Client, a, b, c *jwtauthtest.IDP) {
 	t.Helper()
 	client = &http.Client{}
-	a = jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
-	b = jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
-	c = jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
+	a = jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client))
+	b = jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client))
+	c = jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client))
 	return client, a, b, c
 }
 
@@ -208,7 +208,7 @@ func Test_TC_MIA_045_UnknownIssNoKeyWork(t *testing.T) {
 
 // TC-MIA-046: the iss comparison is exact
 func Test_TC_MIA_046_IssExact(t *testing.T) {
-	idp := jwtauthtest.NewIdP(t)
+	idp := jwtauthtest.NewIDP(t)
 	v, err := NewWithOptions([]IssuerConfig{issuerOf(t, "a", idp)}, WithHTTPClient(idp.Client()))
 	require.NoError(t, err)
 	token := idp.Sign("k1", claimsOf(idp, map[string]any{"iss": idp.IssuerURL() + "/"}), nil)
@@ -219,7 +219,7 @@ func Test_TC_MIA_046_IssExact(t *testing.T) {
 
 // TC-MIA-047: a token without iss is no_match
 func Test_TC_MIA_047_NoIss(t *testing.T) {
-	idp := jwtauthtest.NewIdP(t)
+	idp := jwtauthtest.NewIDP(t)
 	v, err := NewWithOptions([]IssuerConfig{issuerOf(t, "a", idp)}, WithHTTPClient(idp.Client()))
 	require.NoError(t, err)
 	rows := map[string]map[string]any{
@@ -245,7 +245,7 @@ func b64(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s
 
 // TC-MIA-048: malformed tokens
 func Test_TC_MIA_048_Malformed(t *testing.T) {
-	idp := jwtauthtest.NewIdP(t)
+	idp := jwtauthtest.NewIDP(t)
 	v, err := NewWithOptions([]IssuerConfig{issuerOf(t, "a", idp)}, WithHTTPClient(idp.Client()))
 	require.NoError(t, err)
 	iss := idp.IssuerURL()
@@ -284,7 +284,7 @@ func Test_TC_MIA_048_Malformed(t *testing.T) {
 
 // TC-MIA-049: three entries with one issuer URL
 func Test_TC_MIA_049_ThreeEntriesOneURL(t *testing.T) {
-	idp := jwtauthtest.NewIdP(t)
+	idp := jwtauthtest.NewIDP(t)
 	v, err := NewWithOptions([]IssuerConfig{
 		issuerOf(t, "x", idp, "aud-x"), issuerOf(t, "y", idp, "aud-y"), issuerOf(t, "z", idp, "aud-z"),
 	}, WithHTTPClient(idp.Client()))
@@ -297,7 +297,7 @@ func Test_TC_MIA_049_ThreeEntriesOneURL(t *testing.T) {
 
 // TC-MIA-051: a valid token
 func Test_TC_MIA_051_ValidToken(t *testing.T) {
-	idp := jwtauthtest.NewIdP(t)
+	idp := jwtauthtest.NewIDP(t)
 	v, err := NewWithOptions([]IssuerConfig{issuerOf(t, "cluster-a", idp)}, WithHTTPClient(idp.Client()))
 	require.NoError(t, err)
 	tok, err := v.Validate(context.Background(), tokenOf(idp, "k1"))
@@ -308,7 +308,7 @@ func Test_TC_MIA_051_ValidToken(t *testing.T) {
 
 // TC-MIA-052: an expired token of a known issuer
 func Test_TC_MIA_052_ExpiredKnownIssuer(t *testing.T) {
-	idp := jwtauthtest.NewIdP(t)
+	idp := jwtauthtest.NewIDP(t)
 	v, err := NewWithOptions([]IssuerConfig{issuerOf(t, "a", idp)}, WithHTTPClient(idp.Client()))
 	require.NoError(t, err)
 	past := time.Now().Add(-time.Minute)
@@ -340,7 +340,7 @@ func Test_TC_MIA_053_ExpiredUnknownIssuer(t *testing.T) {
 
 // TC-MIA-054: wrong or absent audience, bad or empty signature, future nbf, and future iat are invalid
 func Test_TC_MIA_054_Invalid(t *testing.T) {
-	idp := jwtauthtest.NewIdP(t)
+	idp := jwtauthtest.NewIDP(t)
 	v, err := NewWithOptions([]IssuerConfig{issuerOf(t, "a", idp)}, WithHTTPClient(idp.Client()))
 	require.NoError(t, err)
 	unpublished, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -374,7 +374,7 @@ func Test_TC_MIA_055_WrongAlgNoKeyWork(t *testing.T) {
 	}
 	for name, header := range rows {
 		t.Run(name, func(t *testing.T) {
-			idp := jwtauthtest.NewIdP(t)
+			idp := jwtauthtest.NewIDP(t)
 			v, err := NewWithOptions([]IssuerConfig{issuerOf(t, "a", idp)}, WithHTTPClient(idp.Client()))
 			require.NoError(t, err)
 			_, err = v.Validate(context.Background(), idp.Sign("k1", claimsOf(idp, nil), header))
@@ -389,7 +389,7 @@ func Test_TC_MIA_055_WrongAlgNoKeyWork(t *testing.T) {
 func Test_TC_MIA_056_ValidationErrorFields(t *testing.T) {
 	assert.Equal(t, "jwtauth: validation failed: invalid", (&ValidationError{Code: ErrInvalid}).Error())
 
-	idp := jwtauthtest.NewIdP(t)
+	idp := jwtauthtest.NewIDP(t)
 	v, err := NewWithOptions([]IssuerConfig{issuerOf(t, "a", idp)}, WithHTTPClient(idp.Client()))
 	require.NoError(t, err)
 	tokens := map[ErrCode]string{
@@ -411,8 +411,8 @@ func Test_TC_MIA_056_ValidationErrorFields(t *testing.T) {
 // TC-MIA-057: an issuer does not accept the audience or the algorithm of another issuer
 func Test_TC_MIA_057_NoCrossIssuerAudienceOrAlg(t *testing.T) {
 	client := &http.Client{}
-	idpA := jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
-	idpB := jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
+	idpA := jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client))
+	idpB := jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client))
 	kES := idpA.AddKey("ES256")
 	a := issuerOf(t, "a", idpA, "aud-a")
 	a.Algorithm = "RS256"
@@ -445,7 +445,7 @@ func Test_TC_MIA_057_NoCrossIssuerAudienceOrAlg(t *testing.T) {
 
 // TC-MIA-058: the candidates of one token share one wait
 func Test_TC_MIA_058_CandidatesShareOneWait(t *testing.T) {
-	idp := jwtauthtest.NewIdP(t)
+	idp := jwtauthtest.NewIDP(t)
 	release := idp.Gate()
 	defer release()
 	v, err := NewWithOptions([]IssuerConfig{
@@ -467,7 +467,7 @@ func Test_TC_MIA_058_CandidatesShareOneWait(t *testing.T) {
 
 // TC-MIA-059: an issuer with two audiences
 func Test_TC_MIA_059_IssuerWithTwoAudiences(t *testing.T) {
-	idp := jwtauthtest.NewIdP(t)
+	idp := jwtauthtest.NewIDP(t)
 	v, err := NewWithOptions([]IssuerConfig{issuerOf(t, "a", idp, "aud-1", "aud-2")}, WithHTTPClient(idp.Client()))
 	require.NoError(t, err)
 	rows := []struct {
@@ -519,7 +519,7 @@ func Test_TC_MIA_060_KeyAlgorithmMustBeIssuerAlgorithm(t *testing.T) {
 		}
 		return k
 	}
-	hmacToken := func(idp *jwtauthtest.IdP) string {
+	hmacToken := func(idp *jwtauthtest.IDP) string {
 		h, err := json.Marshal(map[string]any{"alg": "RS256", "kid": "k1"})
 		require.NoError(t, err)
 		c, err := json.Marshal(claimsOf(idp, nil))
@@ -532,13 +532,13 @@ func Test_TC_MIA_060_KeyAlgorithmMustBeIssuerAlgorithm(t *testing.T) {
 	rows := []struct {
 		name  string
 		key   jwk.Key
-		token func(*jwtauthtest.IdP) string
+		token func(*jwtauthtest.IDP) string
 		ok    bool
 	}{
-		{"RSA key without alg", rsaKey(""), func(idp *jwtauthtest.IdP) string {
+		{"RSA key without alg", rsaKey(""), func(idp *jwtauthtest.IDP) string {
 			return idp.SignWith(signer, "RS256", "k1", claimsOf(idp, nil), nil)
 		}, true},
-		{"RSA key with alg PS256, PS256 signature, RS256 header", rsaKey("PS256"), func(idp *jwtauthtest.IdP) string {
+		{"RSA key with alg PS256, PS256 signature, RS256 header", rsaKey("PS256"), func(idp *jwtauthtest.IDP) string {
 			return idp.SignWith(signer, "PS256", "k1", claimsOf(idp, nil), map[string]any{"alg": "RS256"})
 		}, false},
 		{"oct key with alg HS256, HMAC signature, RS256 header", octKey("HS256"), hmacToken, false},
@@ -546,7 +546,7 @@ func Test_TC_MIA_060_KeyAlgorithmMustBeIssuerAlgorithm(t *testing.T) {
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
-			idp := jwtauthtest.NewIdP(t)
+			idp := jwtauthtest.NewIDP(t)
 			set := jwk.NewSet()
 			require.NoError(t, set.AddKey(r.key))
 			body, err := json.Marshal(set)

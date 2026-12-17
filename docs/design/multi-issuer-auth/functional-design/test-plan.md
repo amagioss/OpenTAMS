@@ -26,7 +26,7 @@ status: Complete
 
 | ID | Fixture | Value |
 |---|---|---|
-| F1 | Fake IdP | `jwtauthtest.NewIdP(t)` (logic model section 7). TLS. One RS256 key `k1` unless the test gives others. Discovery at `/.well-known/openid-configuration`, JWKS at `/jwks`. |
+| F1 | Fake IdP | `jwtauthtest.NewIDP(t)` (logic model section 7). TLS. One RS256 key `k1` unless the test gives others. Discovery at `/.well-known/openid-configuration`, JWKS at `/jwks`. |
 | F2 | Test clock | A struct with `Now()` and `Advance(d)`, start `2026-01-01T00:00:00Z`. Given with `WithClockForTest(clk.Now)`. |
 | F3 | Short timings | `WithTimingsForTest(fetchTimeout: 1s, maxWait: 200ms, cooldown: 30s)` unless the test gives others. |
 | F4 | Token | `idp.Sign("k1", claims, nil)` with `iss = idp.IssuerURL()`, `aud = "opentams"`, `sub = "svc-a"`, `exp = time.Now()+5m`, `iat = time.Now()`, header `alg = RS256`, `kid = k1`. |

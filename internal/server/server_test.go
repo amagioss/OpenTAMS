@@ -749,7 +749,7 @@ func (okProbe) HealthCheck(context.Context) error { return nil }
 // TC-MIA-160: readiness does not depend on the IdPs.
 func Test_TC_MIA_160_ReadinessIgnoresStoppedIdP(t *testing.T) {
 	client := &http.Client{}
-	idp := jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
+	idp := jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client))
 	issuerURL, err := url.Parse(idp.IssuerURL())
 	if err != nil {
 		t.Fatalf("parse issuer URL: %v", err)

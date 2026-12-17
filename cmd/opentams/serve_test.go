@@ -112,8 +112,8 @@ func TestBuildAuth_ExternalAndTwoInternal(t *testing.T) {
 
 // TC-MIA-031: an internal issuer named external stops the start without network I/O.
 func Test_TC_MIA_031_InternalIssuerNamedExternalStopsStart(t *testing.T) {
-	extIDP := jwtauthtest.NewIdP(t)
-	intIDP := jwtauthtest.NewIdP(t)
+	extIDP := jwtauthtest.NewIDP(t)
+	intIDP := jwtauthtest.NewIDP(t)
 	cfg := &config.Config{
 		AppEnv:                "production",
 		AuthExternalIssuerURL: extIDP.IssuerURL(),
@@ -128,7 +128,7 @@ func Test_TC_MIA_031_InternalIssuerNamedExternalStopsStart(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Equal(t, `build JWT validator: jwtauth: duplicate issuer name "external"`, err.Error())
-	for _, idp := range []*jwtauthtest.IdP{extIDP, intIDP} {
+	for _, idp := range []*jwtauthtest.IDP{extIDP, intIDP} {
 		assert.Zero(t, idp.DiscoveryHits())
 		assert.Zero(t, idp.JWKSHits())
 	}

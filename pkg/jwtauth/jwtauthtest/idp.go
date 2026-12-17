@@ -43,22 +43,22 @@ type idpConfig struct {
 	shared    *http.Client
 }
 
-// IdPOption changes how NewIdP builds the IdP.
-type IdPOption func(*idpConfig) //nolint:revive // names IdP, IdPOption, NewIdP are fixed by the design (logic model section 7)
+// IDPOption changes how NewIDP builds the IdP.
+type IDPOption func(*idpConfig)
 
 // PlainHTTP makes the IdP serve plain HTTP, for New() with the default client.
-func PlainHTTP() IdPOption { return func(c *idpConfig) { c.plainHTTP = true } }
+func PlainHTTP() IDPOption { return func(c *idpConfig) { c.plainHTTP = true } }
 
 // SharedClient adds the certificate of the IdP to the root pool of c.
-func SharedClient(c *http.Client) IdPOption { return func(cfg *idpConfig) { cfg.shared = c } }
+func SharedClient(c *http.Client) IDPOption { return func(cfg *idpConfig) { cfg.shared = c } }
 
 type keyEntry struct {
 	alg    string
 	signer crypto.Signer
 }
 
-// IdP is a fake OIDC identity provider.
-type IdP struct { //nolint:revive // name fixed by the design (logic model section 7)
+// IDP is a fake OIDC identity provider.
+type IDP struct {
 	t      testing.TB
 	server *httptest.Server
 	client *http.Client
@@ -85,14 +85,14 @@ type IdP struct { //nolint:revive // name fixed by the design (logic model secti
 	closeOnce sync.Once
 }
 
-// NewIdP starts an IdP with one RS256 key "k1". It closes the IdP in t.Cleanup.
-func NewIdP(t testing.TB, opts ...IdPOption) *IdP { //nolint:revive // name fixed by the design (logic model section 7)
+// NewIDP starts an IdP with one RS256 key "k1". It closes the IdP in t.Cleanup.
+func NewIDP(t testing.TB, opts ...IDPOption) *IDP {
 	t.Helper()
 	var cfg idpConfig
 	for _, o := range opts {
 		o(&cfg)
 	}
-	p := &IdP{t: t, keys: map[string]keyEntry{}, headers: map[string]string{}}
+	p := &IDP{t: t, keys: map[string]keyEntry{}, headers: map[string]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc(discoveryPath, p.serveDiscovery)
 	mux.HandleFunc(jwksPath, p.serveJWKS)
@@ -116,7 +116,7 @@ func NewIdP(t testing.TB, opts ...IdPOption) *IdP { //nolint:revive // name fixe
 	return p
 }
 
-func (p *IdP) trustIn(c *http.Client) {
+func (p *IDP) trustIn(c *http.Client) {
 	var tr *http.Transport
 	if existing, ok := c.Transport.(*http.Transport); ok && existing != nil {
 		tr = existing
@@ -138,13 +138,13 @@ func (p *IdP) trustIn(c *http.Client) {
 }
 
 // IssuerURL returns the base URL of the IdP.
-func (p *IdP) IssuerURL() string { return p.server.URL }
+func (p *IDP) IssuerURL() string { return p.server.URL }
 
 // Client returns an HTTP client that trusts the test certificate.
-func (p *IdP) Client() *http.Client { return p.client }
+func (p *IDP) Client() *http.Client { return p.client }
 
 // AddKey makes and publishes a key. An empty alg means RS256. It returns the key ID.
-func (p *IdP) AddKey(alg string) string {
+func (p *IDP) AddKey(alg string) string {
 	if alg == "" {
 		alg = "RS256"
 	}
@@ -160,7 +160,7 @@ func (p *IdP) AddKey(alg string) string {
 }
 
 // RemoveKey removes a key from the JWKS. The IdP can still sign with it.
-func (p *IdP) RemoveKey(kid string) {
+func (p *IDP) RemoveKey(kid string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	kept := make([]string, 0, len(p.published))
@@ -173,7 +173,7 @@ func (p *IdP) RemoveKey(kid string) {
 	p.rebuildJWKSLocked()
 }
 
-func (p *IdP) rebuildJWKSLocked() {
+func (p *IDP) rebuildJWKSLocked() {
 	set := jwk.NewSet()
 	for _, kid := range p.published {
 		entry := p.keys[kid]
@@ -206,7 +206,7 @@ func (p *IdP) rebuildJWKSLocked() {
 // Sign signs claims with the published or removed key kid. The header gets alg
 // from the key and kid from the argument. An entry of header overrides them,
 // and a nil value removes the field.
-func (p *IdP) Sign(kid string, claims, header map[string]any) string {
+func (p *IDP) Sign(kid string, claims, header map[string]any) string {
 	p.t.Helper()
 	p.mu.Lock()
 	entry, ok := p.keys[kid]
@@ -219,7 +219,7 @@ func (p *IdP) Sign(kid string, claims, header map[string]any) string {
 
 // SignWith signs with a key that the IdP does not publish. alg selects the
 // signature algorithm and is the default "alg" header.
-func (p *IdP) SignWith(key crypto.Signer, alg, kid string, claims, header map[string]any) string {
+func (p *IDP) SignWith(key crypto.Signer, alg, kid string, claims, header map[string]any) string {
 	p.t.Helper()
 	h := map[string]any{"alg": alg, "typ": "JWT"}
 	if kid != "" {
@@ -249,16 +249,16 @@ func (p *IdP) SignWith(key crypto.Signer, alg, kid string, claims, header map[st
 }
 
 // DiscoveryHits counts the discovery requests received.
-func (p *IdP) DiscoveryHits() int64 { return p.discoveryHits.Load() }
+func (p *IDP) DiscoveryHits() int64 { return p.discoveryHits.Load() }
 
 // JWKSHits counts the JWKS requests received, including those held by the gate.
-func (p *IdP) JWKSHits() int64 { return p.jwksHits.Load() }
+func (p *IDP) JWKSHits() int64 { return p.jwksHits.Load() }
 
 // JWKSWaiting counts the JWKS requests that the gate holds now.
-func (p *IdP) JWKSWaiting() int64 { return p.jwksWaiting.Load() }
+func (p *IDP) JWKSWaiting() int64 { return p.jwksWaiting.Load() }
 
 // Gate makes the next JWKS requests block until release is called.
-func (p *IdP) Gate() (release func()) {
+func (p *IDP) Gate() (release func()) {
 	gate := make(chan struct{})
 	var once sync.Once
 	release = func() {
@@ -279,7 +279,7 @@ func (p *IdP) Gate() (release func()) {
 }
 
 // FailJWKS makes the JWKS path answer with status. 0 turns failure off.
-func (p *IdP) FailJWKS(status int) {
+func (p *IDP) FailJWKS(status int) {
 	p.mu.Lock()
 	p.failJWKS = status
 	p.mu.Unlock()
@@ -287,7 +287,7 @@ func (p *IdP) FailJWKS(status int) {
 
 // FailDiscovery makes the discovery path answer with status and body. A status
 // of 0 turns failure off.
-func (p *IdP) FailDiscovery(status int, body []byte) {
+func (p *IDP) FailDiscovery(status int, body []byte) {
 	p.mu.Lock()
 	p.failDiscStatus = status
 	p.failDiscBody = body
@@ -295,7 +295,7 @@ func (p *IdP) FailDiscovery(status int, body []byte) {
 }
 
 // SetJWKSBody sets a raw JWKS body. nil restores the document of the keys.
-func (p *IdP) SetJWKSBody(b []byte) {
+func (p *IDP) SetJWKSBody(b []byte) {
 	p.mu.Lock()
 	if b == nil {
 		p.jwksOverride = nil
@@ -306,35 +306,35 @@ func (p *IdP) SetJWKSBody(b []byte) {
 }
 
 // SetDiscoveryIssuer sets the "issuer" value of the discovery document.
-func (p *IdP) SetDiscoveryIssuer(iss string) {
+func (p *IDP) SetDiscoveryIssuer(iss string) {
 	p.mu.Lock()
 	p.discoveryIssuer = iss
 	p.mu.Unlock()
 }
 
 // SetJWKSURI sets the "jwks_uri" value of the discovery document.
-func (p *IdP) SetJWKSURI(uri string) {
+func (p *IDP) SetJWKSURI(uri string) {
 	p.mu.Lock()
 	p.jwksURI = uri
 	p.mu.Unlock()
 }
 
 // SetHeader adds a header to the discovery and JWKS responses.
-func (p *IdP) SetHeader(key, value string) {
+func (p *IDP) SetHeader(key, value string) {
 	p.mu.Lock()
 	p.headers[key] = value
 	p.mu.Unlock()
 }
 
 // Close stops the server now. Held requests are released first.
-func (p *IdP) Close() {
+func (p *IDP) Close() {
 	p.closeOnce.Do(func() {
 		p.releaseAll()
 		p.server.Close()
 	})
 }
 
-func (p *IdP) releaseAll() {
+func (p *IDP) releaseAll() {
 	p.mu.Lock()
 	releases := append([]func(){}, p.releases...)
 	p.mu.Unlock()
@@ -343,14 +343,14 @@ func (p *IdP) releaseAll() {
 	}
 }
 
-func (p *IdP) writeHeadersLocked(w http.ResponseWriter) {
+func (p *IDP) writeHeadersLocked(w http.ResponseWriter) {
 	for k, v := range p.headers {
 		w.Header().Set(k, v)
 	}
 	w.Header().Set("Content-Type", "application/json")
 }
 
-func (p *IdP) serveDiscovery(w http.ResponseWriter, _ *http.Request) {
+func (p *IDP) serveDiscovery(w http.ResponseWriter, _ *http.Request) {
 	p.discoveryHits.Add(1)
 	p.mu.Lock()
 	p.writeHeadersLocked(w)
@@ -369,7 +369,7 @@ func (p *IdP) serveDiscovery(w http.ResponseWriter, _ *http.Request) {
 	}
 }
 
-func (p *IdP) serveJWKS(w http.ResponseWriter, r *http.Request) {
+func (p *IDP) serveJWKS(w http.ResponseWriter, r *http.Request) {
 	p.jwksHits.Add(1)
 	p.mu.Lock()
 	gate := p.activeGate

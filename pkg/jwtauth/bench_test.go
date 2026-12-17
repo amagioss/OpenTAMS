@@ -11,7 +11,7 @@ import (
 
 func newBenchValidator(b *testing.B) (validator *MultiIssuerValidator, token string) {
 	b.Helper()
-	idp := jwtauthtest.NewIdP(b, jwtauthtest.PlainHTTP())
+	idp := jwtauthtest.NewIDP(b, jwtauthtest.PlainHTTP())
 	issuerURL, err := url.Parse(idp.IssuerURL())
 	if err != nil {
 		b.Fatalf("parse issuer URL: %v", err)

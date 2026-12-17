@@ -248,13 +248,13 @@ func (c *countingVerifier) verify(raw []byte, set jwk.Set) error {
 // TC-MIA-192: unknown and malformed tokens do no signature check
 func Test_TC_MIA_192_UnknownAndMalformedNoSignatureCheck(t *testing.T) {
 	client := &http.Client{}
-	idps := make([]*jwtauthtest.IdP, 3)
+	idps := make([]*jwtauthtest.IDP, 3)
 	issuers := make([]IssuerConfig, 3)
 	for i := range idps {
-		idps[i] = jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
+		idps[i] = jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client))
 		issuers[i] = issuerOf(t, strings.Repeat("x", i+1), idps[i])
 	}
-	other := jwtauthtest.NewIdP(t)
+	other := jwtauthtest.NewIDP(t)
 	v, err := NewWithOptions(issuers, WithHTTPClient(client))
 	require.NoError(t, err)
 	counters := make([]*countingVerifier, 0, len(v.ordered))

@@ -21,15 +21,15 @@ const perfCalls = 10000
 
 type perfFixture struct {
 	p      *auth.JWTProvider
-	ext    *jwtauthtest.IdP
-	idps   []*jwtauthtest.IdP
+	ext    *jwtauthtest.IDP
+	idps   []*jwtauthtest.IDP
 	client *http.Client
 }
 
 func newPerfFixture(t *testing.T, n int) *perfFixture {
 	t.Helper()
 	f := &perfFixture{client: &http.Client{}}
-	f.ext = jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(f.client))
+	f.ext = jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(f.client))
 	cfg := auth.Config{
 		ExternalIssuerURL: mustURL(t, f.ext.IssuerURL()),
 		ExternalAudience:  "opentams-ext",
@@ -37,7 +37,7 @@ func newPerfFixture(t *testing.T, n int) *perfFixture {
 		HTTPClient:        f.client,
 	}
 	for i := range n {
-		idp := jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(f.client))
+		idp := jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(f.client))
 		f.idps = append(f.idps, idp)
 		cfg.Internal = append(cfg.Internal, auth.InternalIssuer{
 			Name: fmt.Sprintf("issuer-%d", i), IssuerURL: mustURL(t, idp.IssuerURL()),

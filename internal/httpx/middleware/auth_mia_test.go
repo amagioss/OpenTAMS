@@ -270,7 +270,7 @@ func Test_TC_MIA_133_ErrorThatIsNotAFailure(t *testing.T) {
 
 // f10 is fixture F10 with a real provider: IdP E, IdP A (cluster-a, svc-a), IdP B (cluster-b, svc-b).
 type f10 struct {
-	ext, a, b *jwtauthtest.IdP
+	ext, a, b *jwtauthtest.IDP
 	provider  *auth.JWTProvider
 }
 
@@ -278,9 +278,9 @@ func newF10(t *testing.T, logger *zap.Logger) *f10 {
 	t.Helper()
 	client := &http.Client{}
 	f := &f10{
-		ext: jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client)),
-		a:   jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client)),
-		b:   jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client)),
+		ext: jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client)),
+		a:   jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client)),
+		b:   jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client)),
 	}
 	mustURL := func(s string) *url.URL {
 		u, err := url.Parse(s)
@@ -303,7 +303,7 @@ func newF10(t *testing.T, logger *zap.Logger) *f10 {
 	return f
 }
 
-func claimsFor(idp *jwtauthtest.IdP, aud, sub string) map[string]any {
+func claimsFor(idp *jwtauthtest.IDP, aud, sub string) map[string]any {
 	return map[string]any{
 		"iss": idp.IssuerURL(),
 		"aud": aud,
@@ -365,7 +365,7 @@ func Test_TC_MIA_136_NoTokenOrUnverifiedClaimInLogs(t *testing.T) {
 	f := newF10(t, logger)
 	r := newRig(t, f.provider, logger, logs)
 
-	other := jwtauthtest.NewIdP(t)
+	other := jwtauthtest.NewIDP(t)
 	expired := claimsFor(f.a, "opentams", "leak-sub-3")
 	expired["exp"] = time.Now().Add(-time.Hour).Unix()
 	staleKID := f.a.AddKey("")

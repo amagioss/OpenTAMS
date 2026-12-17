@@ -20,7 +20,7 @@ import (
 	"github.com/amagioss/opentams/pkg/jwtauth/jwtauthtest"
 )
 
-func waitJWKSWaiting(t *testing.T, idp *jwtauthtest.IdP, n int64) {
+func waitJWKSWaiting(t *testing.T, idp *jwtauthtest.IDP, n int64) {
 	t.Helper()
 	require.Eventually(t, func() bool { return idp.JWKSWaiting() == n }, 3*time.Second, 5*time.Millisecond,
 		"want %d JWKS requests waiting", n)
@@ -238,7 +238,7 @@ func Test_TC_MIA_078_FetchTimeout(t *testing.T) {
 	assert.Contains(t, errorField(t, lines[0]), "context deadline exceeded")
 }
 
-func oversizedJWKS(t *testing.T, idp *jwtauthtest.IdP) []byte {
+func oversizedJWKS(t *testing.T, idp *jwtauthtest.IDP) []byte {
 	t.Helper()
 	resp, err := idp.Client().Get(idp.IssuerURL() + "/jwks")
 	require.NoError(t, err)
@@ -263,7 +263,7 @@ func Test_TC_MIA_080_JWKSBodyLimit(t *testing.T) {
 
 // TC-MIA-082: WithHTTPClient keeps the limit and does not change the client
 func Test_TC_MIA_082_GivenClientKeepsLimit(t *testing.T) {
-	idp := jwtauthtest.NewIdP(t)
+	idp := jwtauthtest.NewIDP(t)
 	client := idp.Client()
 	transport := client.Transport
 	e := newCacheEnvFor(t, idp, client)
@@ -550,7 +550,7 @@ func (p panicTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // TC-MIA-094: a panic in the fetch is contained
 func Test_TC_MIA_094_FetchPanicContained(t *testing.T) {
-	idp := jwtauthtest.NewIdP(t)
+	idp := jwtauthtest.NewIDP(t)
 	reg := prometheus.NewRegistry()
 	client := &http.Client{Transport: panicTransport{base: idp.Client().Transport}}
 	e := newCacheEnvFor(t, idp, client, WithMetrics(reg, "auth"))
@@ -594,8 +594,8 @@ func Test_TC_MIA_095_CacheControlIgnored(t *testing.T) {
 // TC-MIA-096: Prefetch returns at once and fetches once for each issuer
 func Test_TC_MIA_096_Prefetch(t *testing.T) {
 	client := &http.Client{}
-	a := jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
-	b := jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
+	a := jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client))
+	b := jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client))
 	releaseA, releaseB := a.Gate(), b.Gate()
 	defer releaseA()
 	defer releaseB()
@@ -636,7 +636,7 @@ func Test_TC_MIA_097_TokenWithoutKid(t *testing.T) {
 		assert.EqualValues(t, 1, e.idp.JWKSHits())
 	})
 	t.Run("two keys", func(t *testing.T) {
-		idp := jwtauthtest.NewIdP(t)
+		idp := jwtauthtest.NewIDP(t)
 		idp.AddKey("")
 		e := newCacheEnvFor(t, idp, idp.Client())
 		e.warm(t)
@@ -645,7 +645,7 @@ func Test_TC_MIA_097_TokenWithoutKid(t *testing.T) {
 		assert.EqualValues(t, 1, idp.JWKSHits())
 	})
 	t.Run("two keys after cooldown", func(t *testing.T) {
-		idp := jwtauthtest.NewIdP(t)
+		idp := jwtauthtest.NewIDP(t)
 		idp.AddKey("")
 		e := newCacheEnvFor(t, idp, idp.Client())
 		e.warm(t)
@@ -674,8 +674,8 @@ func Test_TC_MIA_097_TokenWithoutKid(t *testing.T) {
 // TC-MIA-098: a slow IdP does not delay another issuer
 func Test_TC_MIA_098_SlowIdPDoesNotDelayOther(t *testing.T) {
 	client := &http.Client{}
-	a := jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
-	b := jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
+	a := jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client))
+	b := jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client))
 	v, err := NewWithOptions([]IssuerConfig{issuerOf(t, "a", a), issuerOf(t, "b", b)},
 		WithHTTPClient(client), timingsWithWait(5*time.Second))
 	require.NoError(t, err)

@@ -27,7 +27,7 @@ var (
 
 // fixture is F10: IdP E (external), IdP A (cluster-a, svc-a), IdP B (cluster-b, svc-b).
 type fixture struct {
-	ext, a, b *jwtauthtest.IdP
+	ext, a, b *jwtauthtest.IDP
 	client    *http.Client
 }
 
@@ -35,9 +35,9 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	client := &http.Client{}
 	f := &fixture{client: client}
-	f.ext = jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
-	f.a = jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
-	f.b = jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
+	f.ext = jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client))
+	f.a = jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client))
+	f.b = jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client))
 	return f
 }
 
@@ -68,11 +68,11 @@ func (f *fixture) provider(t testing.TB) *auth.JWTProvider {
 	return p
 }
 
-func token(idp *jwtauthtest.IdP, aud, sub string) string {
+func token(idp *jwtauthtest.IDP, aud, sub string) string {
 	return idp.Sign("k1", claims(idp, aud, sub), nil)
 }
 
-func claims(idp *jwtauthtest.IdP, aud, sub string) map[string]any {
+func claims(idp *jwtauthtest.IDP, aud, sub string) map[string]any {
 	c := map[string]any{
 		"iss": idp.IssuerURL(),
 		"aud": aud,
@@ -221,7 +221,7 @@ func Test_TC_MIA_117_ValidatorClassMapsToOutcome(t *testing.T) {
 		{
 			name: "unknown issuer",
 			build: func(t *testing.T, _ *fixture) string {
-				other := jwtauthtest.NewIdP(t)
+				other := jwtauthtest.NewIDP(t)
 				return token(other, "opentams", "svc-a")
 			},
 			outcome: auth.OutcomeUnknownIssuer, code: apperror.ErrUnauthorized, status: 401, detail: notValid,
@@ -341,7 +341,7 @@ opentams_auth_requests_total{issuer="cluster-a",outcome="ok"} 1
 // TC-MIA-122: the provider passes Prefetch to the validator.
 func Test_TC_MIA_122_PrefetchReachesValidator(t *testing.T) {
 	f := newFixture(t)
-	idps := []*jwtauthtest.IdP{f.ext, f.a, f.b}
+	idps := []*jwtauthtest.IDP{f.ext, f.a, f.b}
 	for _, idp := range idps {
 		release := idp.Gate()
 		t.Cleanup(release)

@@ -68,8 +68,8 @@ func histogramOf(t *testing.T, reg *prometheus.Registry, name, issuer string) *d
 // TC-MIA-100: fetch metrics
 func Test_TC_MIA_100_FetchMetrics(t *testing.T) {
 	client := &http.Client{}
-	idpA := jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
-	idpB := jwtauthtest.NewIdP(t, jwtauthtest.SharedClient(client))
+	idpA := jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client))
+	idpB := jwtauthtest.NewIDP(t, jwtauthtest.SharedClient(client))
 	reg := prometheus.NewRegistry()
 	clk := newTestClock()
 	log, logs := newLogs()
