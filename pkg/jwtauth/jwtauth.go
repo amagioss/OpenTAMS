@@ -102,8 +102,8 @@ func NewWithOptions(issuers []IssuerConfig, opts ...Option) (*MultiIssuerValidat
 	for _, opt := range opts {
 		opt(&o)
 	}
-	if o.ttl <= 0 {
-		return nil, fmt.Errorf("jwtauth: cache TTL must be positive, got %s", o.ttl)
+	if o.ttl <= 0 || o.ttl < o.tm.cooldown {
+		return nil, fmt.Errorf("jwtauth: cache TTL must be at least %s, got %s", o.tm.cooldown, o.ttl)
 	}
 
 	m := &MultiIssuerValidator{

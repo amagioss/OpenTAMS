@@ -61,9 +61,13 @@ func Test_TC_MIA_040_ConstructorErrors(t *testing.T) {
 		{"rs256", []IssuerConfig{{Name: "a", IssuerURL: u, Audience: aud, Algorithm: "rs256"}}, nil,
 			`jwtauth: issuer "a": algorithm "rs256" is not supported`},
 		{"TTL 0", nil, []Option{WithCacheTTL(0)},
-			`jwtauth: cache TTL must be positive, got 0s`},
+			`jwtauth: cache TTL must be at least 30s, got 0s`},
 		{"TTL -1s", nil, []Option{WithCacheTTL(-time.Second)},
-			`jwtauth: cache TTL must be positive, got -1s`},
+			`jwtauth: cache TTL must be at least 30s, got -1s`},
+		{"TTL 5s", nil, []Option{WithCacheTTL(5 * time.Second)},
+			`jwtauth: cache TTL must be at least 30s, got 5s`},
+		{"TTL 29s", nil, []Option{WithCacheTTL(29 * time.Second)},
+			`jwtauth: cache TTL must be at least 30s, got 29s`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -72,6 +76,16 @@ func Test_TC_MIA_040_ConstructorErrors(t *testing.T) {
 			assert.Nil(t, v)
 		})
 	}
+	t.Run("TTL 30s is accepted", func(t *testing.T) {
+		v, err := New(30*time.Second, IssuerConfig{Name: "a", IssuerURL: u, Audience: aud})
+		require.NoError(t, err)
+		assert.NotNil(t, v)
+	})
+	t.Run("New refuses TTL 5s", func(t *testing.T) {
+		v, err := New(5*time.Second, IssuerConfig{Name: "a", IssuerURL: u, Audience: aud})
+		require.EqualError(t, err, `jwtauth: cache TTL must be at least 30s, got 5s`)
+		assert.Nil(t, v)
+	})
 	t.Run("WithMetrics twice on one registry", func(t *testing.T) {
 		reg := prometheus.NewRegistry()
 		issuers := []IssuerConfig{{Name: "a", IssuerURL: u, Audience: aud}}

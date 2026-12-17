@@ -328,7 +328,7 @@ func (m *MultiIssuerValidator) Prefetch(ctx context.Context)
 | `Audience` has no value | `jwtauth: issuer "<name>": audience is required` |
 | `Audience` has an empty value | `jwtauth: issuer "<name>": audience must not be empty` |
 | `Algorithm` is not permitted | `jwtauth: issuer "<name>": algorithm "<alg>" is not supported` |
-| TTL is 0 or less | `jwtauth: cache TTL must be positive, got <value>` |
+| TTL is less than 30 s (the cooldown), including 0 or less | `jwtauth: cache TTL must be at least 30s, got <value>` |
 | `WithMetrics` registration fails | `jwtauth: register metrics: <error>` |
 
 Zero issuers is not an error. Then `Validate` returns `malformed` or `no_match` for each token.
@@ -370,7 +370,7 @@ The items:
 7. **Changed: `gc` and `migrate` need fewer variables.** They no longer require the authentication, TLS, idempotency, or (for `migrate`) object-store variables.
 8. **Changed: `/health/details`** no longer has a `jwtauth` component. It never had one in practice.
 9. **Dependency:** `github.com/auth0/go-jwt-middleware` moves from v2 to v3, and only its JWKS fetch is used. The library that checks signatures moves from `go-jose` v2 (no longer supported) to `lestrrat-go/jwx` v3.
-10. **Changed: `pkg/jwtauth` behaviour, with the same function signatures.** `Validate` returns `ErrMalformed`, `ErrInvalid`, `ErrUnknownKID`, or `ErrKeysUnavailable` where it returned `ErrNoMatch`. `ErrNoMatch` now means only "no configured issuer has the `iss` of the token". `Validate` returns `ErrExpired` only for a token of a configured issuer. `New` returns an error for two issuers with the same name, for a TTL of 0 or less, for an algorithm that is not permitted, and for an empty audience value. Code that compares the result with `ErrNoMatch` must handle the new codes (BR-MIA-37).
+10. **Changed: `pkg/jwtauth` behaviour, with the same function signatures.** `Validate` returns `ErrMalformed`, `ErrInvalid`, `ErrUnknownKID`, or `ErrKeysUnavailable` where it returned `ErrNoMatch`. `ErrNoMatch` now means only "no configured issuer has the `iss` of the token". `Validate` returns `ErrExpired` only for a token of a configured issuer. `New` returns an error for two issuers with the same name, for a TTL under 30 s, for an algorithm that is not permitted, and for an empty audience value. Code that compares the result with `ErrNoMatch` must handle the new codes (BR-MIA-37).
 
 ## 10. Operator documentation (content for `docs/configuration.md` and the chart README)
 

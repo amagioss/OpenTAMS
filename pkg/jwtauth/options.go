@@ -56,7 +56,8 @@ func defaultOptions() options {
 }
 
 // WithCacheTTL sets the key cache TTL. The default is 15 minutes. It must be
-// more than 0.
+// at least 30 seconds, the cooldown between two fetches: with a shorter TTL the
+// keys stop being usable while the cooldown still blocks the next fetch.
 func WithCacheTTL(d time.Duration) Option {
 	return func(o *options) { o.ttl = d }
 }

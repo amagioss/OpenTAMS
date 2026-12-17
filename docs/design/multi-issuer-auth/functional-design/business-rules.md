@@ -239,7 +239,7 @@ The behaviour changes for a current caller:
 
 1. `Validate` returns `ErrMalformed`, `ErrInvalid`, `ErrUnknownKID`, or `ErrKeysUnavailable` where it returned `ErrNoMatch` before (`jwtauth.go:109-112` today). `ErrNoMatch` now means only "no configured issuer has the `iss` of the token".
 2. `Validate` returns `ErrExpired` only for a token with a candidate (BR-MIA-33). Before, it returned `ErrExpired` for each token with a past `exp`.
-3. `New` returns an error for two issuers with the same `Name`, for an `Algorithm` that is not permitted (BR-MIA-35), for an empty value in `Audience`, and for a TTL of 0 or less. Before, it accepted them (`jwtauth.go:83-94` today).
+3. `New` returns an error for two issuers with the same `Name`, for an `Algorithm` that is not permitted (BR-MIA-35), for an empty value in `Audience`, and for a TTL under 30 s (BR-MIA-42). Before, it accepted them (`jwtauth.go:83-94` today).
 
 The only callers in this repository are `internal/auth` and `cmd/opentams`, and this change updates both. The release notes name these changes for other callers (interface specification, section 9, item 10).
 
@@ -291,6 +291,10 @@ Let TTL be the cache TTL (`AUTH_JWKS_TTL` in OpenTAMS). After a successful fetch
 | Expired | now ≥ T + 4 × TTL | No | As "no usable keys" (BR-MIA-50 case 2): start a fetch or join the running one, and wait for it. The result is 503 only if no keys are usable after the wait (BR-MIA-53). |
 
 `refreshAt = T + 0.8 × TTL`. `expiresAt = T + TTL`. `staleUntil = T + 4 × TTL`. "Usable keys" means: the snapshot has a key set with one or more keys, and now < `staleUntil`.
+
+`New` and `NewWithOptions` refuse a TTL under the cooldown of 30 s (BR-MIA-49). With a TTL under 7.5 s, `staleUntil` comes before the end of the cooldown: the keys stop being usable while the cooldown blocks the next fetch, and each request gets 503 until the cooldown ends.
+
+*Decision: the TTL must be at least the cooldown. Rationale: Nimbus `JWKSourceBuilder.build()` also refuses a cache TTL that is not longer than its rate limit (30 s by default). It is the same lower limit as `AUTH_JWKS_TTL` in OpenTAMS. Rejected: a cooldown of min(30 s, TTL / 4) (the cooldown is then not a fixed value, and a short TTL makes more fetches).*
 
 *Decision: a stale limit of 4 × TTL (1 h at the default TTL). Rationale: requests continue during a short IdP outage. A removed key stops being trusted after a known time. Rejected: 10 × TTL (2.5 h of trust in a removed key). Rejected: no limit.*
 

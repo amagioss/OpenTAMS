@@ -238,7 +238,7 @@ Make the times of a snapshot only from `c.now()` and `Add`. Do not store the res
 
 ### 4.3 `NewWithOptions`
 
-1. Apply the options over the defaults. If the TTL is 0 or less, return the error. Store the `maxWait` of the timings in `MultiIssuerValidator.maxWait`.
+1. Apply the options over the defaults. If the TTL is 0 or less, or less than the cooldown (30 s), return the error. Store the `maxWait` of the timings in `MultiIssuerValidator.maxWait`.
 2. If `WithMetrics` was given, register the metrics. Make the gauge series of each issuer, and the `jwks_fetch_total` series of each issuer for `success`, `error`, and `panic`, with the value 0 (BR-MIA-77).
 3. Make the HTTP client: the given client or `&http.Client{}`. Copy the client struct, and set its `Transport` to `bodyLimitTransport{base: <the transport of the client, or a clone of http.DefaultTransport>, limit: 1 << 20}`.
 4. For each `IssuerConfig`, in sequence:

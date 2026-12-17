@@ -288,10 +288,11 @@ The change breaks or replaces these tests of the current code. Change them in th
 | `Audience: nil` | `jwtauth: issuer "a": audience is required` |
 | `Audience: []string{"x", ""}` | `jwtauth: issuer "a": audience must not be empty` |
 | `Algorithm: "HS256"`, `"none"`, `"rs256"` | `jwtauth: issuer "a": algorithm "<alg>" is not supported` |
-| `WithCacheTTL(0)`, `WithCacheTTL(-1s)` | `jwtauth: cache TTL must be positive, got <value>` |
+| `WithCacheTTL(0)`, `WithCacheTTL(-1s)`, `WithCacheTTL(5s)`, `WithCacheTTL(29s)`, `New(5s, …)` | `jwtauth: cache TTL must be at least 30s, got <value>` |
+| `New(30s, …)` | success |
 | `WithMetrics` twice on one registry | starts with `jwtauth: register metrics: ` |
 
-- Rules: BR-MIA-31, BR-MIA-35, BR-MIA-39, BR-MIA-77.
+- Rules: BR-MIA-31, BR-MIA-35, BR-MIA-39, BR-MIA-42, BR-MIA-77.
 
 **TC-MIA-041: Each permitted algorithm verifies a token.** Unit, `pkg/jwtauth`. Run with `-race`.
 - Given: for each of `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, `ES512`, `EdDSA`: F1 with one key of that type, and an issuer with `Algorithm` = that value (`RS256` also with `""`).
@@ -961,7 +962,7 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 | BR-MIA-39 | 040, 054, 057, 059, 060 |
 | BR-MIA-40 | 049, 098 |
 | BR-MIA-41 | 084, 092, 093 |
-| BR-MIA-42 | 071, 072, 073, 085, 099 |
+| BR-MIA-42 | 040, 071, 072, 073, 085, 099 |
 | BR-MIA-43 | 070, 074, 075, 076 |
 | BR-MIA-44 | 077, 078 |
 | BR-MIA-45 | 079, 080, 081, 082 |
