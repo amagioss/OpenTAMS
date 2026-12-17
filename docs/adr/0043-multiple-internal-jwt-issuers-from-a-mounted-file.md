@@ -1,6 +1,6 @@
 ---
-status: "proposed"
-date: 2026-12-11
+status: "accepted"
+date: 2026-12-17
 decision-makers: OpenTAMS maintainers
 consulted: OpenTAMS maintainers
 informed: OpenTAMS contributors
@@ -10,7 +10,7 @@ informed: OpenTAMS contributors
 
 ## Context and Problem Statement
 
-OpenTAMS accepts tokens from one external issuer and from at most one internal issuer. The internal issuer is set with three environment variables: `AUTH_INTERNAL_ISSUER_URL`, `AUTH_INTERNAL_AUDIENCE`, and `AUTH_INTERNAL_ALLOWED_SUBJECTS` (a comma-separated list).
+OpenTAMS accepted tokens from one external issuer and from at most one internal issuer. The internal issuer was set with three environment variables: `AUTH_INTERNAL_ISSUER_URL`, `AUTH_INTERNAL_AUDIENCE`, and `AUTH_INTERNAL_ALLOWED_SUBJECTS` (a comma-separated list).
 
 Services in more than one Kubernetes cluster need more than one internal issuer, because each cluster has its own ServiceAccount issuer. Each issuer needs a name, an issuer URL, an audience, and its own list of permitted subjects. Two clusters can issue the same subject text, so a subject is only permitted for the issuer that lists it.
 
@@ -20,7 +20,7 @@ Also, `config.Load` examines the authentication variables for each command, also
 
 How does the operator give N internal issuers, and what happens to the current variables?
 
-**What the code does today:** one internal issuer from `AUTH_INTERNAL_*` (`internal/config/config.go:194-206`, `cmd/opentams/serve.go:263-291`). `config.Load()` has no argument and examines all variables for all commands. This ADR is `proposed`: no code implements it yet.
+**What the code did before this decision** (at commit `b408a01`): one internal issuer from `AUTH_INTERNAL_*` (`internal/config/config.go:194-206`, `cmd/opentams/serve.go:263-291`). `config.Load()` had no argument and examined all variables for all commands.
 
 ## Considered Options
 

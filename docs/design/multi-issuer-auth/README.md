@@ -26,8 +26,8 @@ The text follows ASD-STE100 Simplified Technical English in pragmatic mode. Code
 
 Related decision records:
 
-- [ADR-0043](../../adr/0043-multiple-internal-jwt-issuers-from-a-mounted-file.md) (proposed): read the internal issuers from a mounted file.
-- [ADR-0044](../../adr/0044-own-jwks-key-cache-on-go-jwt-middleware-v3.md) (proposed): own key cache on go-jwt-middleware v3.
+- [ADR-0043](../../adr/0043-multiple-internal-jwt-issuers-from-a-mounted-file.md) (accepted): read the internal issuers from a mounted file.
+- [ADR-0044](../../adr/0044-own-jwks-key-cache-on-go-jwt-middleware-v3.md) (accepted): own key cache on go-jwt-middleware v3.
 - [ADR-0029](../../adr/0029-authentication-behind-a-provider-interface.md): authentication behind a `Provider` interface.
 - [ADR-0030](../../adr/0030-configuration-from-the-environment-only.md): configuration from the environment only. ADR-0043 changes it for the issuers file.
 - [ADR-0003](../../adr/0003-pkg-holds-context-agnostic-libraries.md): `pkg/` holds libraries with no OpenTAMS context. `pkg/jwtauth` and `pkg/jwtauth/jwtauthtest` obey it.

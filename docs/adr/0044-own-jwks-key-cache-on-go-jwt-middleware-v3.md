@@ -1,6 +1,6 @@
 ---
-status: "proposed"
-date: 2026-12-11
+status: "accepted"
+date: 2026-12-17
 decision-makers: OpenTAMS maintainers
 consulted: OpenTAMS maintainers
 informed: OpenTAMS contributors
@@ -10,9 +10,9 @@ informed: OpenTAMS contributors
 
 ## Context and Problem Statement
 
-`pkg/jwtauth` verifies tokens with `github.com/auth0/go-jwt-middleware/v2` and its `jwks.CachingProvider`, one for each issuer. v2 uses `gopkg.in/go-jose/go-jose.v2`, which is no longer supported. No advisory applies to either today.
+`pkg/jwtauth` verified tokens with `github.com/auth0/go-jwt-middleware/v2` and its `jwks.CachingProvider`, one for each issuer. v2 uses `gopkg.in/go-jose/go-jose.v2`, which is no longer supported. No advisory applies to either today.
 
-With N internal issuers ([ADR-0043](0043-multiple-internal-jwt-issuers-from-a-mounted-file.md)), the behaviour of the key cache decides whether a problem at one IdP affects the callers of other issuers. **What the code does today** (v2.3.1, `jwks/provider.go:162-221`, and `pkg/jwtauth/jwtauth.go:98-113`):
+With N internal issuers ([ADR-0043](0043-multiple-internal-jwt-issuers-from-a-mounted-file.md)), the behaviour of the key cache decides whether a problem at one IdP affects the callers of other issuers. **What the code did before this decision** (v2.3.1, `jwks/provider.go:162-221`, and `pkg/jwtauth/jwtauth.go:98-113` at commit `b408a01`):
 
 * `Validate` tries each issuer in sequence. A token for the last issuer goes through each other issuer first.
 * The cache holds its write lock during the network fetch. All requests for that issuer wait for the fetch.
@@ -24,8 +24,6 @@ With N internal issuers ([ADR-0043](0043-multiple-internal-jwt-issuers-from-a-mo
 go-jwt-middleware v3 (v3.4.1) uses `lestrrat-go/jwx` v3. Its `CachingProvider` refreshes in the background, but it has no limit on the age of stale keys, no cooldown after a failed fetch, no limit on the JWKS body, and no limit on the time that a request waits. Its validator finds some error codes by a search in the jwx error text.
 
 How does `pkg/jwtauth` get and keep the signing keys of N issuers?
-
-This ADR is `proposed`. The change that adds it also implements it in `pkg/jwtauth`. The status changes to `accepted` when that change merges.
 
 ## Considered Options
 
