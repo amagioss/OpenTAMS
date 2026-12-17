@@ -73,7 +73,7 @@ func newMigrateUpCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			log := migrateLogger()
-			cfg, err := config.Load()
+			cfg, err := config.Load(config.ProcessMigrate)
 			if err != nil {
 				log.Error("config load failed", zap.Error(err))
 				return err
@@ -114,7 +114,7 @@ func newMigrateDownCmd() *cobra.Command {
 			if err != nil || steps <= 0 {
 				return fmt.Errorf("n must be a positive integer, got %q", args[0])
 			}
-			cfg, err := config.Load()
+			cfg, err := config.Load(config.ProcessMigrate)
 			if err != nil {
 				log.Error("config load failed", zap.Error(err))
 				return err
@@ -144,7 +144,7 @@ func newMigrateVersionCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			log := migrateLogger()
-			cfg, err := config.Load()
+			cfg, err := config.Load(config.ProcessMigrate)
 			if err != nil {
 				log.Error("config load failed", zap.Error(err))
 				return err
@@ -180,7 +180,7 @@ func newMigrateForceCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("n must be an integer, got %q", args[0])
 			}
-			cfg, err := config.Load()
+			cfg, err := config.Load(config.ProcessMigrate)
 			if err != nil {
 				log.Error("config load failed", zap.Error(err))
 				return err

@@ -23,6 +23,7 @@ const (
 // objectstore.S3Store, jwtauth.Validator, etc.)
 type DBProbe          interface { Ping(ctx context.Context) error }
 type ObjectStoreProbe interface { HealthCheck(ctx context.Context) error }
+// Removed by BR-MIA-88: the JWKS probe no longer exists in internal/httpx/health.
 type JWKSProbe        interface { Check(ctx context.Context) error }
 
 type Options struct {
@@ -66,7 +67,7 @@ Purpose: fast readiness gate for K8s.
 ```
 1. Derive per-probe context with timeout = opts.ReadyTimeout (500ms)
 2. Run DB.Ping and Object.HealthCheck concurrently via errgroup
-   (JWKS.Check NOT invoked — not a critical dependency per BR-HLTH-02)
+   (no JWKS probe exists since BR-MIA-88; JWKS is not a critical dependency per BR-HLTH-02)
 3. Wait for both to complete (or any to error)
 4. Return true iff both returned nil error
 ```
@@ -86,7 +87,7 @@ Purpose: per-component health report for dashboards.
 2. Build components map:
    - "metastore"   → probeDB()
    - "objectstore" → probeObject()
-   - "jwtauth"     → probeJWKS()  // omitted entirely if opts.JWKS == nil
+   - "jwtauth"     → removed by BR-MIA-88 (the component no longer exists)
    All three probe calls run concurrently via errgroup (errors captured, not returned).
 3. Compute overall status = worstOf(components)
 4. Return Details{Status: overall, Version: opts.Version, Components: components}

@@ -28,11 +28,17 @@ auth:
     issuerURL: https://issuer.example.com/
     audience: opentams
   internal:
-    enabled: true
-    issuerURL: https://oidc.eks.eu-west-1.amazonaws.com/id/EXAMPLE
-    audience: opentams-internal
-    allowedSubjects:
-      - system:serviceaccount:opentams:loadgen
+    issuers:
+      - name: cluster-a
+        issuerURL: https://oidc.eks.eu-west-1.amazonaws.com/id/EXAMPLE
+        audience: opentams-internal
+        allowedSubjects:
+          - system:serviceaccount:opentams:loadgen
+      - name: m2m
+        issuerURL: https://idp.example.com/realms/m2m
+        audience: opentams-m2m
+        allowedSubjects:
+          - svc-transcoder
 
 serviceAccount:
   create: true

@@ -54,6 +54,8 @@ stays useful long after the feature ships.
 | [0039](0039-timerange-stored-as-client-string-with-half-open-bounds.md) | Store the client's timerange string, and derive half-open nanosecond bounds for comparison only | accepted |
 | [0040](0040-segment-timerange-invariants.md) | Require a bounded, non-empty, start-inclusive segment timerange, and keep the database constraints as backstops | accepted |
 | [0041](0041-track-storage-allocations-in-a-table.md) | Track storage allocations in a table | accepted |
+| [0043](0043-multiple-internal-jwt-issuers-from-a-mounted-file.md) | Read the internal JWT issuers from a mounted file | accepted |
+| [0044](0044-own-jwks-key-cache-on-go-jwt-middleware-v3.md) | Use an own JWKS key cache on go-jwt-middleware v3 | accepted |
 
 <!-- Add a row per ADR, in number order. Keep the status column in sync with the file's front matter. -->
 

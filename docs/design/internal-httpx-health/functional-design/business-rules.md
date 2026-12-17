@@ -13,7 +13,7 @@ and is intentionally excluded from the oapi-codegen strict interface — see tha
 Rationale: separation-of-concerns between liveness and readiness is standard K8s practice — mixing them causes cascading restarts when a dependency blips.
 
 ## BR-HLTH-02: Readiness gates on metastore + objectstore only
-`GetReadyz` returns `200` when both the metastore (Postgres) and the objectstore (S3-compatible) respond successfully within the probe timeout. It returns `503` when either probe fails. JWKS reachability is **not** gated by readiness — JWKS failures surface per-request as `401` and are retry-able; DB/S3 failures are service-wide and warrant taking the pod out of rotation.
+`GetReadyz` returns `200` when both the metastore (Postgres) and the objectstore (S3-compatible) respond successfully within the probe timeout. It returns `503` when either probe fails. JWKS reachability is **not** gated by readiness — JWKS failures surface per-request as `401`, or as `503` when no keys are usable (BR-MIA-53), and are retry-able; DB/S3 failures are service-wide and warrant taking the pod out of rotation.
 
 Rationale: Q3 spar locked "DB + ObjectStore" as the critical dependency set. The service cannot honor writes without either.
 
@@ -26,7 +26,7 @@ Rationale: matches spec description (`Response body is intentionally empty`).
 `GetHealthDetails` returns a JSON `HealthDetails` object with:
 - `status`: overall health — the **worst** status across all components (`unhealthy` > `degraded` > `healthy`).
 - `version`: the build-time version string (from `config.Version`; empty string if unset).
-- `components`: a map keyed by component name (`metastore`, `objectstore`, `jwtauth`) with each value carrying `status` and optional `latency_ms`.
+- `components`: a map keyed by component name (`metastore`, `objectstore`; `jwtauth` was removed by BR-MIA-88) with each value carrying `status` and optional `latency_ms`.
 
 Rationale: matches the `HealthDetails` schema in `api/schemas/`. Worst-of aggregation is the spec's definition (`Overall service health — worst status across all components`).
 
@@ -57,6 +57,8 @@ Each call to `GetReadyz` and `GetHealthDetails` runs fresh probes. No in-memory 
 Rationale: Q5. K8s probes at a fixed cadence; details is low-QPS. Caching adds staleness risk without meaningful QPS savings. If probe load becomes a problem, a single-flight pattern can be added without changing the HTTP contract.
 
 ## BR-HLTH-09: JWKS probe is optional
+> **Removed by BR-MIA-88 (multiple-issuers change).** The server has no JWKS probe, and `/health/details` has no `jwtauth` component (`internal/httpx/health`). The text below is the original design.
+
 When auth is configured with `DevProvider` (env `APP_ENV=development`), no JWKS probe is registered. The `components` map in `GetHealthDetails` omits the `jwtauth` entry entirely. Worst-of aggregation still works (absent components do not contribute).
 
 Rationale: dev mode has no real JWKS endpoint. Emitting a synthetic "healthy" entry would be misleading; emitting "unhealthy" would falsely fail overall status.

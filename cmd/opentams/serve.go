@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 
@@ -26,7 +27,6 @@ import (
 	"github.com/amagioss/opentams/internal/service/flow"
 	"github.com/amagioss/opentams/internal/service/segment"
 	"github.com/amagioss/opentams/internal/service/storage"
-	"github.com/amagioss/opentams/pkg/jwtauth"
 	"github.com/amagioss/opentams/pkg/logger"
 	"github.com/amagioss/opentams/pkg/metrics"
 )
@@ -54,7 +54,7 @@ Run 'opentams migrate' before the first start to apply the database schema.`,
 }
 
 func serve(ctx context.Context) error {
-	cfg, err := loadConfig()
+	cfg, err := loadConfig(config.ProcessServe)
 	if err != nil {
 		return err
 	}
@@ -63,6 +63,7 @@ func serve(ctx context.Context) error {
 	defer log.Sync() //nolint:errcheck // process is exiting; an unflushed final-log error is not actionable.
 
 	log.Info("opentams starting", zap.Any("config", cfg.Redacted()))
+	logInternalIssuers(log, cfg)
 
 	// SIGHUP: reload LOG_LEVEL from environment without restart.
 	sighupCh := make(chan os.Signal, 1)
@@ -172,12 +173,23 @@ func newAPIServer(cfg *config.Config, log *zap.Logger, reg *metrics.Registry, po
 		return nil, nil, fmt.Errorf("health: %w", err)
 	}
 
-	authProvider, err := buildAuth(cfg)
+	authProvider, err := buildAuth(cfg, log, reg.NamespacedRegisterer())
 	if err != nil {
 		log.Error("failed to initialize auth provider", zap.Error(err),
 			zap.Bool("retry_safe", false),
 			zap.String("check", "AUTH_* variables"))
 		return nil, nil, fmt.Errorf("auth: %w", err)
+	}
+	if pf, ok := authProvider.(interface{ Prefetch(context.Context) }); ok {
+		pf.Prefetch(context.Background())
+	}
+
+	authMetrics, err := auth.NewMetrics(reg.NamespacedRegisterer())
+	if err != nil {
+		log.Error("failed to register auth metrics", zap.Error(err),
+			zap.Bool("retry_safe", false),
+			zap.String("check", "duplicate metric names"))
+		return nil, nil, fmt.Errorf("auth metrics: %w", err)
 	}
 
 	h := handlers.New(log, cfg, ms, flowSvc, segSvc, storSvc, idmStore, checker, obj)
@@ -188,6 +200,7 @@ func newAPIServer(cfg *config.Config, log *zap.Logger, reg *metrics.Registry, po
 		Handlers:     h,
 		Checker:      checker,
 		AuthProvider: authProvider,
+		AuthMetrics:  authMetrics,
 		Gatherer:     reg.Gatherer(),
 		// HTTP middleware metrics use canonical portable names
 		// (http_request_duration_seconds / http_requests_total) and must
@@ -260,7 +273,30 @@ func runIdempotencyReaper(
 	}
 }
 
-func buildAuth(cfg *config.Config) (auth.Provider, error) {
+// logInternalIssuers writes the result of loading the issuers file (BR-MIA-06).
+// It logs neither the allowed subjects nor the audiences.
+func logInternalIssuers(log *zap.Logger, cfg *config.Config) {
+	if cfg.AuthIssuersFile == "" {
+		log.Info("internal issuers: none configured")
+		return
+	}
+	type issuerInfo struct {
+		Name      string `json:"name"`
+		IssuerURL string `json:"issuerURL"`
+	}
+	issuers := make([]issuerInfo, 0, len(cfg.AuthInternalIssuers))
+	for _, ii := range cfg.AuthInternalIssuers {
+		issuers = append(issuers, issuerInfo{Name: ii.Name, IssuerURL: ii.IssuerURL})
+	}
+	log.Info("internal issuers loaded",
+		zap.String("path", cfg.AuthIssuersFile),
+		zap.Int("count", len(issuers)),
+		zap.Any("issuers", issuers))
+}
+
+// buildAuth registers the external issuer under the name "external", then
+// each internal issuer of the issuers file in file sequence (BR-MIA-24).
+func buildAuth(cfg *config.Config, log *zap.Logger, reg prometheus.Registerer) (auth.Provider, error) {
 	if cfg.AppEnv == "development" {
 		return &auth.DevProvider{}, nil
 	}
@@ -268,24 +304,28 @@ func buildAuth(cfg *config.Config) (auth.Provider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse external issuer URL: %w", err)
 	}
-	issuers := []jwtauth.IssuerConfig{
-		{Name: "external", IssuerURL: extURL, Audience: []string{cfg.AuthExternalAudience}},
+	authCfg := auth.Config{
+		ExternalIssuerURL: extURL,
+		ExternalAudience:  cfg.AuthExternalAudience,
+		CacheTTL:          cfg.AuthJWKSTTL,
+		Logger:            log,
+		Registerer:        reg,
 	}
-	// Internal auth is optional (config enforces both-or-neither). Only register
-	// the internal issuer when it is configured; otherwise jwtauth.New rejects
-	// the empty issuer URL.
-	if cfg.AuthInternalIssuerURL != "" {
-		intURL, err := url.Parse(cfg.AuthInternalIssuerURL)
+	for _, ii := range cfg.AuthInternalIssuers {
+		u, err := url.Parse(ii.IssuerURL)
 		if err != nil {
-			return nil, fmt.Errorf("parse internal issuer URL: %w", err)
+			return nil, fmt.Errorf("parse internal issuer URL %q: %w", ii.Name, err)
 		}
-		issuers = append(issuers, jwtauth.IssuerConfig{
-			Name: "internal", IssuerURL: intURL, Audience: []string{cfg.AuthInternalAudience},
+		authCfg.Internal = append(authCfg.Internal, auth.InternalIssuer{
+			Name:            ii.Name,
+			IssuerURL:       u,
+			Audience:        ii.Audience,
+			AllowedSubjects: ii.AllowedSubjects,
 		})
 	}
-	v, err := jwtauth.New(cfg.AuthJWKSTTL, issuers...)
+	p, err := auth.NewJWTProvider(authCfg)
 	if err != nil {
 		return nil, fmt.Errorf("build JWT validator: %w", err)
 	}
-	return auth.NewJWTProvider(v, cfg.AuthInternalAllowedSubjects), nil
+	return p, nil
 }

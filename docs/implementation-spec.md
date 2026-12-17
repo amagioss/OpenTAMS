@@ -232,7 +232,7 @@ Build order is strictly bottom-up by dependency. Each module is independently te
 
 **Owns:**
 - Env var schema (names, types, defaults, required flags)
-- Validation: type parsing, range checks, conditional requirements (e.g., `AUTH_INTERNAL_*` pair-required)
+- Validation: type parsing, range checks, conditional requirements (e.g., the internal issuers file at `AUTH_ISSUERS_FILE` is read and checked)
 - Startup-effective configuration struct consumed by all downstream modules
 - Redaction for logging (secrets masked)
 
@@ -250,7 +250,7 @@ Build order is strictly bottom-up by dependency. Each module is independently te
 **Test surface:**
 - All required vars missing → clear error listing all missing
 - Invalid types (non-int port, bad duration) → clear error
-- `AUTH_INTERNAL_ISSUER_URL` without `AUTH_INTERNAL_AUDIENCE` → error
+- An issuers file with an empty `audience` → error naming the entry and the field
 - Defaults applied correctly
 - Secrets redacted in `Redacted()` output
 
@@ -339,7 +339,7 @@ Build order is strictly bottom-up by dependency. Each module is independently te
 **Owns:**
 - Token validation: signature, issuer, audience, expiry, not-before
 - JWKS fetching with in-memory cache + TTL + background refresh
-- External issuer (always) + optional internal issuer (K8s ServiceAccount)
+- External issuer (always) + zero or more internal issuers (for example K8s ServiceAccount), listed in the file at `AUTH_ISSUERS_FILE`
 - Identity struct: subject, issuer, audience, scopes
 - DevMode: accepts any non-empty token, returns synthetic identity
 
@@ -352,7 +352,7 @@ Build order is strictly bottom-up by dependency. Each module is independently te
 - `NewJWTProvider(cfg) (AuthProvider, error)`
 - `NewDevModeProvider() AuthProvider`
 
-**Dependencies:** `go-jose` (or equivalent), `apperror`
+**Dependencies:** `lestrrat-go/jwx` v3 and `go-jwt-middleware` v3 (inside `pkg/jwtauth`), `apperror`
 
 **Test surface:**
 - Valid external JWT → success

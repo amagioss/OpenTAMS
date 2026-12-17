@@ -14,7 +14,7 @@
 | # | Decision | Choice |
 |---|----------|--------|
 | D1 | Chart scope | OpenTAMS **server only**. Internal-client onboarding is delivered as **documentation + a static example manifest** (`examples/internal-client.yaml`) demonstrating the projected-ServiceAccount-token + audience pattern — **not** a chart-rendered, values-gated resource. The client is a separate workload with its own lifecycle and image; it does not belong on the server chart's values surface. |
-| D2 | Internal OIDC (`AUTH_INTERNAL_*`) | Generic, fully configurable values. **No platform default. Disabled by default.** Document the published-issuer requirement and the in-cluster issuer limitation. |
+| D2 | Internal OIDC (`auth.internal.issuers`, file `AUTH_ISSUERS_FILE`) | Generic, fully configurable values. **No platform default. Disabled by default.** Document the published-issuer requirement and the in-cluster issuer limitation. |
 | D3 | Secrets & cloud identity | The chart **never creates a Secret**. It **mandates** an externally-provisioned `existingSecret` (IaC / ESO / Vault / SealedSecrets) and references it by name. Object-store keys live in that Secret only when not using Workload Identity (IRSA/GKE WI/AKS), which is the default (ambient cred chain). Required keys are documented in the README. |
 | D4 | Backing services | **External only.** No bundled Postgres/MinIO. Dev/demo continues to use `deployments/docker/docker-compose.yml`. |
 | D5 | Migrations | Forward-only **Helm `pre-install,pre-upgrade` hook Job** running `/opentams migrate up`. DB rollback stays manual (`migrate down`). |
@@ -33,16 +33,16 @@
 - **TLS (REQ-SEC-07)**: terminated at ingress by default. Optional server-level TLS via `SERVER_TLS_CERT_FILE`/`SERVER_TLS_KEY_FILE` (both-or-neither) for ingress-less topologies.
 
 ### Auth model (REQ-ARCH-12) — critical
-Two independent JWT issuers, validated via auth0 `jwks.NewCachingProvider(issuerURL, ttl)`:
+One external issuer and zero or more internal issuers, validated by `pkg/jwtauth` (one key cache for each issuer, routed by the `iss` claim):
 
 - **External** (`AUTH_EXTERNAL_ISSUER_URL`, `AUTH_EXTERNAL_AUDIENCE`): **required in production** (`APP_ENV != development`). Primary human/API client surface.
-- **Internal** (`AUTH_INTERNAL_ISSUER_URL`, `AUTH_INTERNAL_AUDIENCE`): **optional, both-or-neither**. Service-to-service callers.
+- **Internal** (the list `auth.internal.issuers`, rendered to a ConfigMap and mounted as the file at `AUTH_ISSUERS_FILE`): **optional**. Service-to-service callers. Each entry has `name`, `issuerURL`, `audience`, and `allowedSubjects`.
 
 **JWKS limitation the chart MUST document (and not paper over):** the validator fetches JWKS with the **default HTTP client** — no custom CA bundle, no bearer token (`pkg/jwtauth/jwtauth.go:86`). Therefore:
 - It **cannot** validate tokens against the **in-cluster** API-server issuer `https://kubernetes.default.svc` (needs cluster CA + authenticated discovery).
 - It **works** against a **publicly-published / cloud-managed OIDC issuer** (EKS `oidc.eks.<region>.amazonaws.com/id/…`, GKE, AKS, or any self-hosted issuer with a system-trusted TLS cert and anonymous JWKS).
 
-⇒ The chart exposes `auth.internal.issuerURL`/`audience` as plain config, **disabled by default**, with docs stating: set the issuer to the cluster's *published* OIDC issuer, and project client ServiceAccount tokens with `audience == auth.internal.audience`. Making `kubernetes.default.svc` work is a **code change** (custom transport with cluster CA) — out of chart scope; note it as a known limitation.
+⇒ The chart exposes `auth.internal.issuers` as plain config, **empty (disabled) by default**, with docs stating: set the issuer to the cluster's *published* OIDC issuer, and project client ServiceAccount tokens with `audience` equal to the `audience` of the entry in `auth.internal.issuers`. Making `kubernetes.default.svc` work is a **code change** (custom transport with cluster CA) — out of chart scope; note it as a known limitation.
 
 ---
 
@@ -59,7 +59,7 @@ deployments/helm/opentams/
 │   ├── _helpers.tpl
 │   ├── NOTES.txt
 │   ├── serviceaccount.yaml
-│   ├── deployment.yaml            # server  (no ConfigMap, no Secret — see §6)
+│   ├── deployment.yaml            # server  (no Secret; the only ConfigMap is `<fullname>-auth` for the internal issuers — see §6)
 │   ├── service.yaml
 │   ├── migrate-job.yaml           # pre-install/pre-upgrade hook
 │   ├── ingress.yaml               # optional
@@ -171,10 +171,8 @@ auth:
   external:               # required when app.env != development
     issuerURL: ""         # AUTH_EXTERNAL_ISSUER_URL
     audience: ""          # AUTH_EXTERNAL_AUDIENCE
-  internal:               # D2: disabled by default; both-or-neither
-    enabled: false
-    issuerURL: ""         # AUTH_INTERNAL_ISSUER_URL (must be a PUBLISHED issuer; see README)
-    audience: ""          # AUTH_INTERNAL_AUDIENCE
+  internal:               # D2: empty list = disabled
+    issuers: []           # each: {name, issuerURL (must be a PUBLISHED issuer; see README), audience, allowedSubjects[]}
 
 # NOTE: AUTH_JWKS_TTL, IDEMPOTENCY_* and the GC tunables (GC_*) are intentionally
 # NOT chart values. The idempotency knobs are internal correctness tuning the binary
@@ -288,7 +286,7 @@ extraVolumeMounts: []
 
 ## 5. Env-var mapping (source of truth: `internal/config/config.go`)
 
-All env is rendered inline by `opentams.env` (§6) — there is no ConfigMap. "Source": **inline** = `value:` from the structured values (which carry the defaults); **Secret** = `secretKeyRef` against the external `existingSecret`. **Deviation from the old raw manifests**: `DB_HOST`/`DB_NAME`/`DB_USER` are inline (not secret) — only the password and object-store keys come from the Secret.
+All env is rendered inline by `opentams.env` (§6) — the only ConfigMap is `<fullname>-auth` (internal issuers file). "Source": **inline** = `value:` from the structured values (which carry the defaults); **Secret** = `secretKeyRef` against the external `existingSecret`. **Deviation from the old raw manifests**: `DB_HOST`/`DB_NAME`/`DB_USER` are inline (not secret) — only the password and object-store keys come from the Secret.
 
 | Env var | values path | Source | Chart default | Required |
 |---------|-------------|--------|---------------|----------|
@@ -313,15 +311,14 @@ All env is rendered inline by `opentams.env` (§6) — there is no ConfigMap. "S
 | `STORAGE_BACKEND_PRODUCT` | `objectStore.backend.product` | inline | s3 | no |
 | `AUTH_EXTERNAL_ISSUER_URL` | `auth.external.issuerURL` | inline | — | **yes in prod** |
 | `AUTH_EXTERNAL_AUDIENCE` | `auth.external.audience` | inline | — | **yes in prod** |
-| `AUTH_INTERNAL_ISSUER_URL` | `auth.internal.issuerURL` | inline | — | only if `auth.internal.enabled` |
-| `AUTH_INTERNAL_AUDIENCE` | `auth.internal.audience` | inline | — | only if `auth.internal.enabled` |
+| `AUTH_ISSUERS_FILE` | `auth.internal.issuers` | ConfigMap `<fullname>-auth`, mounted at `/etc/opentams/auth/issuers.yaml` | — | only if `auth.internal.issuers` is not empty |
 
 **Not surfaced as values** (binary default applies; set via `extraEnv` if needed): `SERVER_GRACEFUL_SHUTDOWN_PERIOD`, `SERVER_RATE_LIMIT_RPS`, `SERVER_RATE_LIMIT_BURST`, `AUTH_JWKS_TTL`, `IDEMPOTENCY_KEY_TTL`, `IDEMPOTENCY_STALE_THRESHOLD`, `IDEMPOTENCY_REAPER_INTERVAL`. **Dead config, omitted entirely**: `GC_POLL_INTERVAL`, `GC_BATCH_SIZE` (GC not deployed — D6).
 
 **Helm-side validation** (fail render via `fail`/`required`):
 - Required-non-empty: `database.host`, `objectStore.bucket`, `objectStore.region`, `objectStore.backend.provider` (last has a default, so it only fails if blanked).
 - If `app.env != "development"`: `auth.external.issuerURL` and `auth.external.audience` required.
-- If `auth.internal.enabled`: both `auth.internal.issuerURL` and `auth.internal.audience` required (both-or-neither mirrors `config.go:185`).
+- For each entry of `auth.internal.issuers`: the values schema requires `name`, `issuerURL`, `audience`, and `allowedSubjects`. The templates refuse a duplicate `name`, the name `external`, an invalid or duplicate `issuerURL`, and an entry equal to `auth.external` (`opentams.validateIssuers`). `helm lint` shows the template failures as an INFO line and exits 0.
 - `secrets.existingSecret` is **required** (chart never creates a Secret — D3). Render fails if empty. README documents the Secret must contain at least `DB_PASSWORD`, plus the object-store key pair when not using Workload Identity (those keys are `optional: true`, so not enforced at render time).
 - `server.tls.enabled` ⇒ `server.tls.existingSecret` required.
 
@@ -342,7 +339,7 @@ Catches type/shape errors at render time, complementing the `fail`/`required` lo
 Standard helpers: `opentams.name`, `opentams.fullname`, `opentams.chart`, `opentams.labels`, `opentams.selectorLabels`, `opentams.serviceAccountName`, `opentams.image` (tag defaults to `.Chart.AppVersion`). Include `app.kubernetes.io/*` recommended labels + `helm.sh/chart`.
 
 #### `opentams.env` — data-driven env builder (single source for Deployment + migrate Job)
-There is **no ConfigMap and no Secret template**. Both pod specs include this one helper to render their full `env:` list. Non-secret values come from the structured values (which carry the **defaults** — see below); secret-backed values come from the external `existingSecret`, each with an **`optional` flag**.
+There is **no Secret template**, and the only ConfigMap (`auth-configmap.yaml`) holds the internal issuers file. Both pod specs include this one helper to render their full `env:` list. Non-secret values come from the structured values (which carry the **defaults** — see below); secret-backed values come from the external `existingSecret`, each with an **`optional` flag**.
 
 ```gotemplate
 {{/*
@@ -375,11 +372,9 @@ opentams.env — emits a complete `env:` list. Call with the root context:
 {{- /* Intentionally omitted (binary defaults apply; tune via extraEnv):
        SERVER_GRACEFUL_SHUTDOWN_PERIOD, SERVER_RATE_LIMIT_RPS/BURST, AUTH_JWKS_TTL,
        IDEMPOTENCY_*, GC_* (GC not deployed). */ -}}
-{{- /* 1a. Conditional knobs — only emitted when enabled (both-or-neither, etc.). */ -}}
-{{- if .Values.auth.internal.enabled -}}
-  {{- $_ := set $cfg "AUTH_INTERNAL_ISSUER_URL" .Values.auth.internal.issuerURL -}}
-  {{- $_ := set $cfg "AUTH_INTERNAL_AUDIENCE"   .Values.auth.internal.audience -}}
-{{- end -}}
+{{- /* 1a. Conditional knobs. AUTH_ISSUERS_FILE is set in deployment.yaml when
+       auth.internal.issuers is not empty; the ConfigMap is in auth-configmap.yaml
+       and the pod annotation checksum/auth restarts the pods when the list changes. */ -}}
 {{- if .Values.server.tls.enabled -}}
   {{- $_ := set $cfg "SERVER_TLS_CERT_FILE" .Values.server.tls.certPath -}}
   {{- $_ := set $cfg "SERVER_TLS_KEY_FILE"  .Values.server.tls.keyPath -}}
@@ -422,7 +417,7 @@ Design notes:
 
 ### No ConfigMap, no Secret template
 - **No Secret (D3):** `secrets.existingSecret` is provisioned out-of-band (IaC / ESO / Vault / SealedSecrets) and must exist in the namespace before `helm install`. Both the Deployment and the migrate hook reference it by name (via `secretKeyRef` in `opentams.env`).
-- **No ConfigMap:** all non-secret env is rendered inline by `opentams.env` into each pod spec. This **removes the hook-ordering problem entirely** — there is no shared config object that must exist before the pre-install Job; each pod carries its own env.
+- **No ConfigMap for env:** all non-secret env is rendered inline by `opentams.env` into each pod spec. This **removes the hook-ordering problem entirely** — there is no shared config object that must exist before the pre-install Job; each pod carries its own env.
 - **Rollout on config change:** because env is inline in the Deployment pod template, any value change mutates the pod template and triggers a rollout natively. No `checksum/config` annotation is needed (it can still be added as a no-op safety net if desired).
 
 > Rejected alternative: migration as an init container — runs per-replica; golang-migrate's advisory lock makes it safe, but it muddies the "separate pre-deploy step" REQ-DEV-05 wants and reruns on every pod start. Keep the hook Job as primary; with inline env it has no ordering dependency.
@@ -465,12 +460,12 @@ volumes:
     projected:
       sources:
         - serviceAccountToken:
-            audience: <auth.internal.audience>   # MUST equal the server's AUTH_INTERNAL_AUDIENCE
+            audience: <audience of the entry>   # MUST equal the audience of the entry in auth.internal.issuers
             expirationSeconds: 3600
             path: token
 # container mounts it at /var/run/secrets/tokens
 ```
-README explains: the client reads `/var/run/secrets/tokens/opentams-token/token` and sends it as `Authorization: Bearer …`; OpenTAMS validates it against `auth.internal.issuerURL` (the cluster's **published** OIDC issuer). Include the explicit caveat that the in-cluster `kubernetes.default.svc` issuer will not work with the current JWKS fetch.
+README explains: the client reads `/var/run/secrets/tokens/opentams-token/token` and sends it as `Authorization: Bearer …`; OpenTAMS validates it against the `issuerURL` of its entry in `auth.internal.issuers` (the cluster's **published** OIDC issuer). Include the explicit caveat that the in-cluster `kubernetes.default.svc` issuer will not work with the current JWKS fetch.
 
 > Rationale (D1): the internal client is a separate workload with its own image and lifecycle; rendering it from the server chart would couple two independent release cadences and force a dummy client image into every install. Keep it as documentation. If an *end-to-end auth smoke test* is wanted, add it as a `helm test` pod under `templates/tests/` or a CI fixture — a test concern, not a values-surface concern.
 
@@ -496,12 +491,12 @@ Post-install: how to reach the service, whether the migration hook ran, auth mod
 2. `helm template` with `ci/default-values.yaml` AND `ci/full-values.yaml` — renders without error; pipe through `kubeconform -strict -summary` (or `kubeval`).
 3. Render assertions (manual or `helm-unittest`):
    - prod + missing external auth ⇒ render **fails**.
-   - `auth.internal.enabled` with `issuerURL` or `audience` empty ⇒ render **fails**.
+   - an `auth.internal.issuers` entry that breaks the values schema ⇒ `helm lint` and render **fail**; one that breaks a template check ⇒ render **fails** and `helm lint` shows an INFO line.
    - secret entry with `optional: false` (e.g. `DB_PASSWORD`) renders `secretKeyRef.optional: false`; object-store keys render `optional: true`.
    - `secrets.existingSecret` empty ⇒ render **fails** (chart never creates a Secret).
    - `secrets.existingSecret` set ⇒ **no Secret object is ever rendered** (grep the template output: zero `kind: Secret`); Deployment + migrate Job reference it via per-key `secretKeyRef` (not `envFrom`/`secretRef`).
    - migrate Job carries `pre-install,pre-upgrade` hook annotations; its `env` is byte-identical to the Deployment's (both render `opentams.env`).
-   - no `kind: ConfigMap` is ever emitted (env is inline).
+   - the only ConfigMap is `<fullname>-auth`, rendered only when `auth.internal.issuers` is not empty (env is inline).
    - `autoscaling.enabled` ⇒ Deployment has no `replicas`; HPA rendered.
 4. (Optional) `ct lint`/`ct install` against kind with an ephemeral Postgres + MinIO supplied as test fixtures (not chart deps).
 
@@ -517,7 +512,7 @@ Post-install: how to reach the service, whether the migration hook ran, auth mod
 | REQ-SEC-07 (TLS at ingress default, optional server TLS) | ingress.tls + `server.tls.*` |
 | REQ-REL-07 (`/readyz` checks DB) | readiness probe |
 | REQ-ARCH-12 (external + service-to-service JWT auth) | `auth.external/internal` config + projected-token example |
-| Test-plan #32 (internal JWT accepted when configured) | `auth.internal.enabled` config + `examples/internal-client.yaml` pattern (optionally a `helm test`/CI auth smoke test) |
+| Test-plan #32 (internal JWT accepted when configured) | `auth.internal.issuers` config + `examples/internal-client.yaml` pattern (optionally a `helm test`/CI auth smoke test) |
 | Test-plan #54 (manifests can deploy the server) | full chart + CI install |
 
 ---
@@ -537,7 +532,7 @@ Post-install: how to reach the service, whether the migration hook ran, auth mod
 
 - [ ] `Chart.yaml`, `.helmignore`, `values.yaml`, `values.schema.json`
 - [ ] `_helpers.tpl`
-- [ ] `opentams.env` helper (structured-values env builder + per-secret `optional`) + validation `fail`/`required` (incl. mandatory `existingSecret`). No ConfigMap, no Secret template.
+- [ ] `opentams.env` helper (structured-values env builder + per-secret `optional`) + validation `fail`/`required` (incl. mandatory `existingSecret`). No Secret template; the issuers ConfigMap is separate.
 - [ ] ServiceAccount, Service
 - [ ] Deployment (probes from `values.probes`, security contexts, env via `opentams.env` — NO envFrom, NO checksum annotations, /tmp emptyDir, TLS mount)
 - [ ] migrate-job (hook)

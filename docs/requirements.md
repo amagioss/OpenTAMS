@@ -8,7 +8,7 @@
 | License | Apache 2.0 |
 | Status | Draft |
 | Previous Version | v1.1 |
-| Changes From v1.1 | Internal auth pair (`AUTH_INTERNAL_*`) is now optional so plain Docker / VM deployments can run without a Kubernetes ServiceAccount issuer; new `DB_SSLMODE` knob with secure-by-default `require` in production and `prefer` in development; schema startup probe formalised in REQ-DEV-05a |
+| Changes From v1.1 | Internal authentication is now optional so plain Docker / VM deployments can run without a Kubernetes ServiceAccount issuer (since replaced by the internal issuers file `AUTH_ISSUERS_FILE`, see REQ-SEC-01); new `DB_SSLMODE` knob with secure-by-default `require` in production and `prefer` in development; schema startup probe formalised in REQ-DEV-05a |
 | Changes From v1.0 | GC worker (conditional Phase 1), segment deletion in Phase 1, Auth0/ServiceAccount auth, TLS at ingress clarification, circuit breaker, retry guidance, idempotency keys, migration rollback, alerting rules, connection pool exhaustion, backup/restore reconciliation |
 
 ---
@@ -402,15 +402,15 @@ These are engineering decisions, not requirements. They are recorded here for co
 ### 6.1 Authentication
 
 [REQ-SEC-01] Two authentication modes:
-- **JWT:** token validated against one or two configured JWKS endpoints.
+- **JWT:** token validated against the JWKS endpoint of the issuer that its `iss` claim names. One external issuer and zero or more internal issuers are configured.
   - **External issuer** (`AUTH_EXTERNAL_ISSUER_URL` / `AUTH_EXTERNAL_AUDIENCE`) authenticates human and API clients. Required in production.
-  - **Internal issuer** (`AUTH_INTERNAL_ISSUER_URL` / `AUTH_INTERNAL_AUDIENCE`) authenticates service-to-service callers from a separate IdP — typically the Kubernetes API server's ServiceAccount issuer, but also any workload-identity issuer (Auth0 M2M, AWS Cognito client_credentials, GCP Workload Identity, etc.). Optional. When configured, both fields must be set together (both-or-neither). Plain Docker / VM deployments that have no separate service-to-service IdP simply omit this pair; service callers authenticate via the external issuer with a distinct audience claim if semantic separation is desired.
+  - **Internal issuers** (the file at `AUTH_ISSUERS_FILE`) authenticate service-to-service callers from separate IdPs — typically the ServiceAccount issuers of one or more Kubernetes clusters, but also any workload-identity issuer (Auth0 M2M, AWS Cognito client_credentials, GCP Workload Identity, etc.). Optional. Each entry has a `name`, an `issuerURL`, an `audience`, and a list of `allowedSubjects`. A token whose subject is not on the list of its issuer gets 403. Plain Docker / VM deployments that have no separate service-to-service IdP omit the file; service callers authenticate via the external issuer with a distinct audience claim if semantic separation is desired.
   - Token expiry provides replay protection — no additional request signing is required.
 - **Dev mode:** no authentication. Enabled by `APP_ENV=development`. Never the default.
 
 > *Decision: JWT-only authentication for Phase 1. Rationale: API keys require a key management surface (create, rotate, revoke) which is Phase 2 scope; shipping a static key model as a permanent interface creates a hard-to-remove legacy path. JWTs delegate identity management to existing infrastructure (external OIDC provider, optional second IdP for service-to-service). Rejected: API keys (deferred — no runtime management in Phase 1); mTLS (too operationally complex for open-source deployments). Tradeoff: operators must configure an OIDC provider for production; dev mode covers local development without that dependency.*
 
-> *Decision (v1.2): the internal issuer pair is optional and decoupled from Kubernetes. Rationale: v1.1 hard-required `AUTH_INTERNAL_*` in production, naming the Kubernetes API server as the canonical issuer. That assumption broke any non-Kubernetes deployment topology — plain Docker, ECS, Nomad, or a single VM — even though no other component of the runtime has a Kubernetes coupling. Making the pair optional restores parity with the rest of the binary, which is portable across container runtimes. Validation enforces both-or-neither so a half-configured pair fails fast at startup. Rejected: silently accepting a half-configured pair (would surface as "no_match" 401s at request time, hard to diagnose); requiring the operator to fake values when not in use (operational footgun — fake values break JWKS fetch and therefore the external issuer too if the validator short-circuits). Tradeoff: deployments with genuine service-to-service IdPs must remember to configure both halves; the both-or-neither check makes the misconfiguration loud rather than silent.*
+> *Decision (v1.2): internal authentication is optional and decoupled from Kubernetes. Rationale: v1.1 hard-required the internal issuer in production, naming the Kubernetes API server as the canonical issuer. That assumption broke any non-Kubernetes deployment topology — plain Docker, ECS, Nomad, or a single VM. Decision (multiple internal issuers): the internal issuers are a list in a mounted file, not environment variables, because one issuer needs four values and a list of subjects. See ADR-0043 and ADR-0044. Rejected: indexed environment variables (no list of subjects, no strict decoding).*
 
 [REQ-SEC-02] Authentication applies to TAMS API requests only. Media upload and download use time-limited URLs generated by the server, which embed their own authorization.
 
@@ -485,7 +485,7 @@ All `type` URIs use the base `https://github.com/amagioss/opentams/problems/` pr
 
 ### 6.5 Audit
 
-[REQ-SEC-12] All API requests are logged with authenticated identity (`auth_subject`), enabling access auditing via structured log queries. Dedicated audit log is deferred to Phase 2.
+[REQ-SEC-12] All API requests are logged with authenticated identity (`auth_subject`) and the name of the issuer (`auth_issuer`), enabling access auditing via structured log queries. A request that is refused because its subject is not on the allowlist is logged with both fields and `auth_failure`. Status: implemented. Dedicated audit log is deferred to Phase 2.
 
 ---
 
@@ -781,12 +781,12 @@ OBJECT_STORE_REGION=<your-region>
 # OBJECT_STORE_ENDPOINT — omit for AWS S3; required for MinIO/GCS/R2/etc.
 AUTH_EXTERNAL_ISSUER_URL=https://<your-oidc-provider>
 AUTH_EXTERNAL_AUDIENCE=<your-audience>
-# AUTH_INTERNAL_* is optional. Set both together when service-to-service
-# callers authenticate via a separate IdP (e.g. Kubernetes ServiceAccount
-# tokens, an M2M issuer). Omit on plain Docker / VM deployments where
-# service callers use the external issuer with a distinct audience.
-# AUTH_INTERNAL_ISSUER_URL=https://<kubernetes-api-server-or-m2m-idp>
-# AUTH_INTERNAL_AUDIENCE=<internal-audience>
+# AUTH_ISSUERS_FILE is optional. Set it to the path of the internal issuers
+# file when service-to-service callers authenticate via separate IdPs (e.g.
+# Kubernetes ServiceAccount tokens, an M2M issuer). Omit on plain Docker / VM
+# deployments where service callers use the external issuer with a distinct
+# audience.
+# AUTH_ISSUERS_FILE=/etc/opentams/issuers.yaml
 ```
 
 All other parameters have defaults suitable for production. See the full reference in Section 11.1.
@@ -799,7 +799,7 @@ All other parameters have defaults suitable for production. See the full referen
 
 ### 11.1 Configuration Reference
 
-All parameters apply to `opentams serve` unless marked **gc-only** (applies to `opentams gc` only) or **both** (applies to both).
+All parameters apply to `opentams serve` unless marked **gc-only** (applies to `opentams gc` only) or **both** (applies to both). `opentams migrate` reads only the database and application variables. `gc` and `migrate` do not need the `AUTH_*` variables, and the server ignores the variables of other processes.
 
 | Parameter | Type | Default | Required | Restart? | Applies to | Description |
 |-----------|------|---------|----------|----------|------------|-------------|
@@ -825,9 +825,8 @@ All parameters apply to `opentams serve` unless marked **gc-only** (applies to `
 | `OBJECT_STORE_PRESIGN_EXPIRY` | duration | `1h` | no | yes | both | Expiry duration for presigned upload and download URLs, and the lifetime of an allocation. Must be 300 s or more. |
 | `AUTH_EXTERNAL_ISSUER_URL` | string (URL) | — | **yes** | yes | serve | OIDC issuer URL for external client JWTs. Used to fetch JWKS for token validation. Required in production. Optional when `APP_ENV=development` (auth disabled). |
 | `AUTH_EXTERNAL_AUDIENCE` | string | — | **yes** | yes | serve | Expected audience claim for external client JWTs. Required in production. Optional when `APP_ENV=development`. |
-| `AUTH_INTERNAL_ISSUER_URL` | string (URL) | — | no | yes | serve | OIDC issuer URL for service-to-service JWTs from a separate IdP (e.g. Kubernetes API server, an M2M issuer). Optional — omit on plain Docker / VM topologies where service callers authenticate via the external issuer. Both-or-neither: if set, `AUTH_INTERNAL_AUDIENCE` must also be set, and vice versa. |
-| `AUTH_INTERNAL_AUDIENCE` | string | — | no | yes | serve | Expected audience claim for service-to-service JWTs. Optional — must be set together with `AUTH_INTERNAL_ISSUER_URL`. |
-| `AUTH_JWKS_TTL` | duration | `15m` | no | yes | serve | Cache TTL for JWKS key sets fetched from issuer endpoints. |
+| `AUTH_ISSUERS_FILE` | string (path) | — | no | yes | serve | Path of the YAML file that lists the internal issuers (`name`, `issuerURL`, `audience`, `allowedSubjects`). Optional — omit on plain Docker / VM topologies where service callers authenticate via the external issuer. See the [configuration reference](configuration.md#internal-issuers-file). |
+| `AUTH_JWKS_TTL` | duration | `15m` | no | yes | serve | Cache TTL for JWKS key sets fetched from issuer endpoints. Must be from 30 s to 1 h. |
 | `IDEMPOTENCY_KEY_TTL` | duration | `1h` | no | yes | serve | How long completed (cached) idempotency keys are retained. `POST /segments` retries within this window with the same key+body return the original result without reprocessing. Must be greater than `IDEMPOTENCY_STALE_THRESHOLD`. |
 | `IDEMPOTENCY_STALE_THRESHOLD` | duration | `60s` | no | yes | serve | How long an in-flight key may exist before the reaper considers its owning request orphaned (server crash before Complete/Release). Clamped at startup to `>= http.Server.WriteTimeout` (60s in MVP) — a value smaller than WriteTimeout is silently raised and a warning logged, because reaping faster could race a genuinely-running request. |
 | `IDEMPOTENCY_REAPER_INTERVAL` | duration | `1m` | no | yes | serve | Period of the background goroutine that runs both the TTL Prune (cached rows past `IDEMPOTENCY_KEY_TTL`) and the orphan ReapStale (in-flight rows past `IDEMPOTENCY_STALE_THRESHOLD`). Each tick adds ±25% jitter to avoid thundering-herd DELETE storms across HA replicas. |
@@ -1065,8 +1064,8 @@ Phase 1 is complete when ALL of the following are true.
 
 30. Request with valid external JWT (e.g. Auth0) succeeds.
 31. Request without credentials returns 401.
-32. When `AUTH_INTERNAL_*` is configured, request with valid internal JWT (e.g. Kubernetes ServiceAccount token, M2M IdP token) succeeds. When unconfigured, the deployment has a single authentication surface — the external issuer — and the internal-issuer claim path is not registered.
-32a. Server fails fast at startup if exactly one of `AUTH_INTERNAL_ISSUER_URL` / `AUTH_INTERNAL_AUDIENCE` is set (both-or-neither validation), with an error naming the missing field.
+32. When `AUTH_ISSUERS_FILE` is configured, request with valid internal JWT (e.g. Kubernetes ServiceAccount token, M2M IdP token) from a listed issuer and an allowed subject succeeds. A valid token with another subject gets 403. When unconfigured, the deployment has a single authentication surface — the external issuer — and no internal issuer is registered.
+32a. Server fails fast at startup if the issuers file cannot be read, cannot be decoded, or breaks a rule (for example an empty `audience`), with an error that names the entry and the field.
 32b. With `DB_SSLMODE=require` (production default), the server refuses to connect to a metadata store that does not offer TLS. With `DB_SSLMODE=verify-full`, the server additionally validates the metadata-store certificate against the system CA bundle.
 33. Dev mode (no auth): all requests allowed.
 34. `/healthz` returns 200 when process is running.

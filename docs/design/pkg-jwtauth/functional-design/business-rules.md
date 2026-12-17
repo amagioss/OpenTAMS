@@ -13,9 +13,13 @@ This package does mechanical JWT validation against configured issuers. It has n
 `IssuerConfig.Name` is set by the caller and echoed back in `ValidatedToken.MatchedIssuer`. The package treats it as an opaque identifier — it assigns no meaning to the name.
 
 ## BR-JWT-03: Multi-issuer iteration is mechanical
+> Superseded by BR-MIA-30 and BR-MIA-40 to BR-MIA-56: `Validate` routes a token by its `iss` claim to the issuers with that `issuerURL`, and each issuer has its own key cache.
+
 `MultiIssuerValidator.Validate` iterates configured issuers in registration order and returns the first successful match. Registration order carries no business meaning — it is an implementation detail. Callers must not rely on ordering for policy decisions; they must use `MatchedIssuer` name comparison instead.
 
 ## BR-JWT-04: Typed string error codes
+> Extended by BR-MIA-32: the codes are `malformed`, `no_match`, `invalid`, `expired`, `unknown_kid`, and `keys_unavailable`. `no_match` now means only that no configured issuer has the `iss` of the token.
+
 Validation failures return `*ValidationError{Code ErrCode}` where `ErrCode` is a string constant. String codes are self-documenting in logs and safe to switch on by downstream consumers.
 
 | Code | Meaning |
@@ -31,6 +35,8 @@ On success, `ValidatedToken.Subject` is the `sub` claim from the JWT. `Validated
 One `cacheTTL time.Duration` applies to all configured issuers. Per-issuer TTL is not supported in Phase 1.
 
 ## BR-JWT-07: RS256 only in Phase 1
+> Changed: `IssuerConfig.Algorithm` selects the algorithm. The empty value means `RS256`. `New` refuses an algorithm that is not permitted (`pkg/jwtauth/jwtauth.go`, `permittedAlgorithms`).
+
 `MultiIssuerValidator` validates RS256-signed tokens only. ES256 support is deferred.
 
 ## BR-JWT-08: Validator is an interface

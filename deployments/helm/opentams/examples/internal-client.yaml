@@ -5,17 +5,18 @@
 # workload (your own image, your own lifecycle).
 #
 # Prerequisites on the OpenTAMS server (chart values):
-#   auth.internal.enabled: true
-#   auth.internal.issuerURL: <cluster's PUBLISHED OIDC issuer>   # e.g. EKS/GKE/AKS managed issuer
-#   auth.internal.audience:  opentams-internal
-#   auth.internal.allowedSubjects:                               # REQUIRED; fails closed
-#     - system:serviceaccount:<namespace>:example-internal-client
+#   auth.internal.issuers:
+#     - name: cluster-a
+#       issuerURL: <cluster's PUBLISHED OIDC issuer>   # e.g. EKS/GKE/AKS managed issuer
+#       audience: opentams-internal
+#       allowedSubjects:                               # at least one; fails closed
+#         - system:serviceaccount:<namespace>:example-internal-client
 #
 # The ServiceAccount's token carries sub=system:serviceaccount:<ns>:<name>. That
-# exact value MUST appear in auth.internal.allowedSubjects, or the server rejects
-# the call with 403 Forbidden even though the token is otherwise valid.
+# exact value MUST appear in allowedSubjects, or the server rejects the call
+# with 403 Forbidden even though the token is otherwise valid.
 #
-# CAVEAT: the in-cluster issuer https://kubernetes.default.svc will NOT work —
+# CAVEAT: the in-cluster issuer https://kubernetes.default.svc will NOT work -
 # the JWKS fetch uses the default HTTP client (no cluster CA, no auth). Use the
 # cloud provider's published OIDC issuer.
 apiVersion: apps/v1
@@ -69,7 +70,7 @@ spec:
           projected:
             sources:
               - serviceAccountToken:
-                  audience: opentams-internal   # MUST equal the server's AUTH_INTERNAL_AUDIENCE
+                  audience: opentams-internal   # MUST equal the audience of the issuer entry
                   expirationSeconds: 3600
                   path: token
 ---

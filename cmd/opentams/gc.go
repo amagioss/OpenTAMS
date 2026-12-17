@@ -63,7 +63,7 @@ The database (DB_*) and object-store (OBJECT_STORE_*, STORAGE_BACKEND_PROVIDER)
 settings are the same as for 'opentams serve'.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := loadConfig()
+			cfg, err := loadConfig(config.ProcessGC)
 			if err != nil {
 				return err
 			}

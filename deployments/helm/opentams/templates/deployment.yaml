@@ -24,9 +24,14 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- with .Values.podAnnotations }}
+      {{- if or .Values.podAnnotations .Values.auth.internal.issuers }}
       annotations:
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.auth.internal.issuers }}
+        checksum/auth: {{ include (print $.Template.BasePath "/auth-configmap.yaml") . | sha256sum }}
+        {{- end }}
       {{- end }}
     spec:
       {{- with .Values.imagePullSecrets }}
@@ -67,6 +72,10 @@ spec:
               protocol: TCP
           env:
             {{- include "opentams.env" . | nindent 12 }}
+            {{- if .Values.auth.internal.issuers }}
+            - name: AUTH_ISSUERS_FILE
+              value: /etc/opentams/auth/issuers.yaml
+            {{- end }}
           livenessProbe:
             httpGet:
               path: {{ .Values.probes.liveness.path }}
@@ -101,6 +110,11 @@ spec:
               mountPath: /etc/opentams/tls
               readOnly: true
             {{- end }}
+            {{- if .Values.auth.internal.issuers }}
+            - name: auth
+              mountPath: /etc/opentams/auth
+              readOnly: true
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -111,6 +125,11 @@ spec:
         - name: tls
           secret:
             secretName: {{ .Values.server.tls.existingSecret }}
+        {{- end }}
+        {{- if .Values.auth.internal.issuers }}
+        - name: auth
+          configMap:
+            name: {{ include "opentams.fullname" . }}-auth
         {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}

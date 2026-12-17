@@ -6,7 +6,9 @@ status: Complete
 
 # Tech Stack Decisions — pkg/jwtauth
 
-## Library: auth0/go-jwt-middleware/v2 (decided)
+## Library: auth0/go-jwt-middleware/v2 (decided; superseded)
+
+> **Superseded.** The module uses `github.com/auth0/go-jwt-middleware/v3` and `github.com/lestrrat-go/jwx/v3`, with an own key cache. See [`../../multi-issuer-auth/nfr-requirements/tech-stack-decisions.md`](../../multi-issuer-auth/nfr-requirements/tech-stack-decisions.md) and ADR-0044. The text below is the original v2 decision.
 
 **Packages used:**
 

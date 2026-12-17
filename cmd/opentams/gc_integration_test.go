@@ -87,7 +87,7 @@ func newGCEnv(t *testing.T) *gcEnv {
 	t.Setenv("STORAGE_BACKEND_PROVIDER", "s3")
 	t.Setenv("SERVER_PORT", strconv.Itoa(freePort(t)))
 
-	cfg, err := config.Load()
+	cfg, err := config.Load(config.ProcessGC)
 	require.NoError(t, err, "config.Load")
 
 	pool, err := pgxpool.New(ctx, fmt.Sprintf("host=%s port=%d dbname=%s user=%s password=%s sslmode=disable",
@@ -355,7 +355,7 @@ func Test_TC_GC_126_ReadyzIs503AfterTheDatabaseStops(t *testing.T) {
 	t.Setenv("OBJECT_STORE_ACCESS_KEY_ID", objtest.AccessKey)
 	t.Setenv("OBJECT_STORE_SECRET_ACCESS_KEY", objtest.SecretKey)
 	t.Setenv("SERVER_PORT", strconv.Itoa(freePort(t)))
-	cfg, err := config.Load()
+	cfg, err := config.Load(config.ProcessGC)
 	require.NoError(t, err)
 
 	stopAndWait := startGC(t, cfg, zap.NewNop())
