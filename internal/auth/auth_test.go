@@ -298,6 +298,16 @@ func Test_TC_MIA_119_FailureUnwrapsToAppError(t *testing.T) {
 	assert.Equal(t, fail.AppErr.Error(), fail.Error())
 }
 
+// TC-MIA-119: a Failure without an AppErr has a message and unwraps to nothing.
+func Test_TC_MIA_119_FailureWithoutAppErr(t *testing.T) {
+	fail := &auth.Failure{Outcome: auth.OutcomeInvalid}
+
+	assert.Equal(t, "auth: invalid", fail.Error())
+	assert.True(t, errors.Unwrap(fail) == nil)
+	var appErr *apperror.AppError
+	assert.False(t, errors.As(fail, &appErr))
+}
+
 // TC-MIA-120: the dev provider.
 func Test_TC_MIA_120_DevProvider(t *testing.T) {
 	got, err := (&auth.DevProvider{}).Authenticate(context.Background(), "x")

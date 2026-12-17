@@ -1,7 +1,7 @@
 ---
 unit: M6 internal/auth, pkg/jwtauth, internal/config, internal/httpx/middleware, Helm chart
 stage: Functional Design
-status: Proposed
+status: Complete
 ---
 
 # Business Logic Model — multiple internal JWT issuers
@@ -510,8 +510,8 @@ type Failure struct {
 	AppErr     *apperror.AppError
 }
 
-func (f *Failure) Error() string { return f.AppErr.Error() }
-func (f *Failure) Unwrap() error { return f.AppErr }
+func (f *Failure) Error() string // AppErr.Error(), or "auth: <outcome>" if AppErr is nil
+func (f *Failure) Unwrap() error  // AppErr, or nil (not a typed nil) if AppErr is nil
 ```
 
 `Unwrap` lets `errors.As(err, &appErr)` in `middleware.ErrorHandler` find the `AppError`.

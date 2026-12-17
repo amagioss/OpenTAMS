@@ -1,7 +1,7 @@
 ---
 unit: M6 internal/auth, pkg/jwtauth, internal/config, internal/httpx/middleware, Helm chart
 stage: Functional Design
-status: Proposed
+status: Complete
 ---
 
 # Test Plan — multiple internal JWT issuers
@@ -703,6 +703,7 @@ These tests use F10 and `auth.Config{HTTPClient: <a client that trusts the three
 
 **TC-MIA-119: `Failure` unwraps to the `AppError`.** Unit.
 - Then: `errors.As(failure, &appErr)` is true, and `appErr == failure.AppErr`.
+- Row: a `Failure` with `Outcome: invalid` and a nil `AppErr`. `Error()` gives `auth: invalid` and does not panic. `errors.Unwrap` gives `nil`, and `errors.As(failure, &appErr)` is false.
 - Rules: BR-MIA-26.
 
 **TC-MIA-120: The dev provider.** Unit.

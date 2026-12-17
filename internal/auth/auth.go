@@ -59,10 +59,21 @@ type Failure struct {
 	AppErr     *apperror.AppError
 }
 
-func (f *Failure) Error() string { return f.AppErr.Error() }
+func (f *Failure) Error() string {
+	if f.AppErr == nil {
+		return "auth: " + string(f.Outcome)
+	}
+	return f.AppErr.Error()
+}
 
-// Unwrap lets errors.As find the AppError.
-func (f *Failure) Unwrap() error { return f.AppErr }
+// Unwrap lets errors.As find the AppError. A nil AppErr unwraps to nil, not to
+// a typed nil in a non-nil error.
+func (f *Failure) Unwrap() error {
+	if f.AppErr == nil {
+		return nil
+	}
+	return f.AppErr
+}
 
 // InternalIssuer is one internal (service-to-service) issuer.
 type InternalIssuer struct {
