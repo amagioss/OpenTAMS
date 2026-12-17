@@ -115,14 +115,14 @@ Surfaces: environment variables and the issuers file, Helm values, HTTP error re
 
 | ID | Requirement | Tests |
 |---|---|---|
-| NFR-MIA-P1 | `Validate` on v3 is not more than 20% slower than on v2 (`benchstat`, count 10). If it is, the maintainers decide before the merge. | 194 |
+| NFR-MIA-P1 | `Validate` on v3 is not more than 25% slower than on v2 (`benchstat`, count 10). If it is, the maintainers decide before the merge. | 194 |
 | NFR-MIA-P2 | A warm `Authenticate` has a p99 of less than 1 ms (`OPENTAMS_PERF_AUTH_VALIDATE_MS`). | 190 |
 | NFR-MIA-P3 | The budget of P2 applies with 1, 10, and 50 internal issuers. | 191 |
 | NFR-MIA-P4 | A token with an unknown `iss`, and a malformed token, cause zero key fetches and zero signature checks. | 045, 048, 192 |
 | NFR-MIA-P5 | An issuer whose IdP does not answer does not slow the tokens of another issuer. | 098, 193 |
 | NFR-MIA-P6 | The pull request reports the parallel benchmark (`b.RunParallel`). | 194 |
 
-*Decision: a budget of 20% for NFR-MIA-P1 (the first budget was 10%). Rationale: the RSA check costs the same on v2 and v3. The difference is that jwx converts the key to a raw key on each check, as Nimbus does, and go-jose converts it one time. Only an own cache of raw keys or an own parser gets under 10% with jwx, and this design keeps no own token code (BR-MIA-30). The difference is about 10 µs for each request. Rejected: an own cache of raw keys. Rejected: a change to go-jose v4 (tech-stack decisions, section 5).*
+*Decision: a budget of 25% for NFR-MIA-P1 (the first budget was 10%, then 20%). The maintainers accepted the measured +22.7% (2026-12-17). Rationale: the RSA check costs the same on v2 and v3. The difference is that jwx converts the key to a raw key on each check, as Nimbus does, and go-jose converts it one time. Only an own cache of raw keys or an own parser gets under 10% with jwx, and this design keeps no own token code (BR-MIA-30). The check of the key `alg` (BR-MIA-39 step 2) adds about 1 µs. The difference is about 11 µs for each request. Rejected: an own cache of raw keys. Rejected: a change to go-jose v4 (tech-stack decisions, section 5).*
 
 *Rationale for the 1 ms budget: the request budget for URL generation is p99 < 20 ms (`docs/requirements.md:565`), and authentication runs on each request.*
 

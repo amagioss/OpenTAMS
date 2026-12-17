@@ -881,14 +881,14 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 - Then: p99 for B is less than the budget of TC-MIA-190.
 - NFR: NFR-MIA-P5. Rules: BR-MIA-30.
 
-**TC-MIA-194: v3 is not more than 20% slower than v2.** Benchmark, `pkg/jwtauth`.
+**TC-MIA-194: v3 is not more than 25% slower than v2.** Benchmark, `pkg/jwtauth`.
 - `BenchmarkValidate` (warm, one issuer, RS256) and `BenchmarkValidateParallel` (`b.RunParallel`). They use only `New`, `IssuerConfig{Name, IssuerURL, Audience}`, `Validate`, and an F1 IdP with `PlainHTTP()`. Thus they compile against the v2 code and against the v3 code.
 - Procedure:
   1. Add `jwtauthtest` and the benchmarks in the first commit, before the v3 change.
   2. `go test -run '^$' -bench 'BenchmarkValidate' -count 10 ./pkg/jwtauth/ > old.txt`.
   3. After the v3 change, the same command `> new.txt`.
   4. `benchstat old.txt new.txt`. Put the output in the pull request description.
-- Then: the `sec/op` change of `BenchmarkValidate` is +20% or less. If it is more, stop and ask the maintainers before the merge. Report `BenchmarkValidateParallel` (NFR-MIA-P6). It has no limit.
+- Then: the `sec/op` change of `BenchmarkValidate` is +25% or less. If it is more, stop and ask the maintainers before the merge. Report `BenchmarkValidateParallel` (NFR-MIA-P6). It has no limit.
 - NFR: NFR-MIA-P1, NFR-MIA-P6.
 
 ## 11. Dependency, contract, and document checks
