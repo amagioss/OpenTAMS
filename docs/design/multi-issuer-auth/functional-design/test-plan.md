@@ -903,7 +903,7 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 - Rules: BR-MIA-90. AC-MIA-12.
 
 **TC-MIA-201: Only `pkg/jwtauth` imports the JWT libraries.** Command.
-- `grep -rlE '"github.com/(auth0/go-jwt-middleware|lestrrat-go/jwx)' --include='*.go' . | grep -vE '^\./pkg/jwtauth/'` gives no output.
+- `git grep -lE '"github.com/(auth0/go-jwt-middleware|lestrrat-go/jwx)' -- '*.go' ':!pkg/jwtauth/'` gives no output. `git grep` reads only tracked files, so copies in untracked worktrees (for example under `.claude/worktrees/`) do not count, and it prints the same paths on each platform (as in TC-MIA-203).
 - Rules: BR-MIA-90, BR-MIA-91.
 
 **TC-MIA-202: The generated API is current.** Command.

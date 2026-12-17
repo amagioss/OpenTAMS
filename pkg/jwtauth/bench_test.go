@@ -34,6 +34,7 @@ func newBenchValidator(b *testing.B) (validator *MultiIssuerValidator, token str
 	return v, token
 }
 
+// TC-MIA-194: v3 is not more than 25% slower than v2 (NFR-MIA-P1).
 func BenchmarkValidate(b *testing.B) {
 	v, token := newBenchValidator(b)
 	ctx := context.Background()
@@ -46,6 +47,7 @@ func BenchmarkValidate(b *testing.B) {
 	}
 }
 
+// TC-MIA-194: reported with BenchmarkValidate, no limit (NFR-MIA-P6).
 func BenchmarkValidateParallel(b *testing.B) {
 	v, token := newBenchValidator(b)
 	ctx := context.Background()

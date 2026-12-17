@@ -269,6 +269,19 @@ auth:
         allowedSubjects: <old allowedSubjects>
 ```
 
+All changes of this release (the same list as `docs/configuration.md`):
+
+1. **Breaking: internal issuers move to a file.** `AUTH_INTERNAL_ISSUER_URL`, `AUTH_INTERNAL_AUDIENCE`, and `AUTH_INTERNAL_ALLOWED_SUBJECTS` have no effect. Put each internal issuer in the file at `AUTH_ISSUERS_FILE`. The server does not warn about the old variables. If you keep only the old variables, each internal caller gets 401.
+2. **Breaking: Helm values.** `auth.internal.enabled`, `auth.internal.issuerURL`, `auth.internal.audience`, and `auth.internal.allowedSubjects` are replaced by the list `auth.internal.issuers`. The chart does not stop on the old keys. They have no effect.
+3. **Breaking: `AUTH_JWKS_TTL` limits.** The value must be from 30 s to 1 h. A value outside this range stops the server at startup.
+4. **Changed: errors reach the client.** A token that is not on the allowlist gets 403 `forbidden`. An expired token gets 401 `token-expired`. Before, both got 401 `unauthorized` "authentication failed".
+5. **Changed: an IdP outage gives 503.** If the server has no usable keys for the issuer of a token, the response is 503 `dependency-unavailable` with `Retry-After`. An IdP that publishes a key set with zero keys gets the same result at once: the server drops the old keys of that issuer. This also applies to the external issuer. Before, the response was 401. Clients must obey `Retry-After` and add their own random delay.
+6. **Changed: key rotation.** A token with a new `kid` makes the server get the keys again, at most once each 30 s for each issuer. When the keys are older than `AUTH_JWKS_TTL`, a request waits up to 2 s for new keys. Thus a key that the IdP removed stops being accepted within one TTL while the IdP is available. After a failed fetch, requests do not wait: they use the old keys until the next successful fetch, for at most 4 x `AUTH_JWKS_TTL`.
+7. **Changed: `gc` and `migrate` need fewer variables.** They no longer require the authentication, TLS, idempotency, or (for `migrate`) object-store variables.
+8. **Changed: `/health/details`** no longer has a `jwtauth` component. It never had one in practice.
+9. **Dependency:** `github.com/auth0/go-jwt-middleware` moves from v2 to v3, and only its JWKS fetch is used. The library that checks signatures moves from `go-jose` v2 (no longer supported) to `lestrrat-go/jwx` v3.
+10. **Changed: `pkg/jwtauth` behaviour, with the same function signatures.** `Validate` returns `ErrMalformed`, `ErrInvalid`, `ErrUnknownKID`, or `ErrKeysUnavailable` where it returned `ErrNoMatch`. `ErrNoMatch` now means only "no configured issuer has the `iss` of the token". `Validate` returns `ErrExpired` only for a token of a configured issuer. `New` returns an error for two issuers with the same name, for a TTL under 30 s, for an algorithm that is not permitted, and for an empty audience value. Code that compares the result with `ErrNoMatch` must handle the new codes.
+
 ## TLS
 
 TLS is terminated at the Ingress by default (`ingress.tls`, REQ-SEC-07). For

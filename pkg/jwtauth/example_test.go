@@ -10,6 +10,7 @@ import (
 	"github.com/amagioss/opentams/pkg/jwtauth"
 )
 
+// TC-MIA-104: the example compiles and runs.
 func ExampleNewWithOptions() {
 	issuerURL, err := url.Parse("https://idp.example.com/realms/m2m")
 	if err != nil {
