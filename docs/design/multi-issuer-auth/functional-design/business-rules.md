@@ -149,6 +149,10 @@ The rule tests "not `external`". It does not test "is an internal name". Thus an
 
 *Decision: this direction of the test. Rationale: it fails closed. Rejected: "if the name is in the internal map, examine the allowlist, else permit" (it fails open).*
 
+A token without `sub` is valid for `pkg/jwtauth`, and `ValidatedToken.Subject` is `""` (RFC 7519 makes `sub` optional; v2 did the same). For an internal issuer, `""` is never in `allowedSubjects` (BR-MIA-04 item 7), so the result is `not_allowed`. The external issuer accepts the token, and `Principal.Subject` and the log field `auth_subject` are `""`.
+
+*Decision: keep this behaviour. Rationale: the IdP signed the token, and the subject is used only for logs and the request context. Rejected: require `sub` in `internal/auth` (an OpenTAMS rule) or with `jwt.WithRequiredClaim("sub")` in `pkg/jwtauth` (it changes the library for each caller).*
+
 ### BR-MIA-22: Each allowlist applies only to its own issuer
 A subject in the allowlist of issuer A is not permitted on a token from issuer B. The comparison is an exact, case-sensitive string comparison. There are no wildcards.
 
