@@ -836,6 +836,8 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 | `issuerURL=https://e.example.com`, `audience=ext` | `auth.internal.issuers[0]: issuerURL and audience must not equal auth.external.issuerURL and auth.external.audience` |
 | `issuerURL` = `ftp://x`, `https://`, `/path`, `https://x/y?a=1`, `https://x/y?`, `https://x/y#f` | `auth.internal.issuers[0]: issuerURL must be an absolute http or https URL with no query or fragment, got "<value>"` |
 | `issuerURL` = `://x`, `https://a b` | an error that contains `unable to parse url:` |
+| `issuerURL` = `HTTPS://x.example.com`, `Https://x.example.com`, `https://x/a b`, `https://x/é`, `https://x/a<b`, `https://x/a\|b` | `auth.internal.issuers[0]: issuerURL must have a lowercase scheme and only RFC 3986 URL characters, got "<value>"` |
+| Control: `issuerURL` = `https://x/%41`, `https://x/%7Euser`, `https://x/a!b`, `https://x/(a)`, `https://IDP.example.com/id/ABC` | success (Go does not change them) |
 | Control: `issuerURL=https://e.example.com`, `audience=other` | success |
 | Control: `https://a.example.com` and `https://a.example.com/` | success (exact comparison) |
 | Control: `app.env=development`, `auth.external.issuerURL=""`, `auth.external.audience=""`, one entry with `issuerURL=https://e.example.com` and `audience=ext` | success (the rule-8 check applies only when `auth.external.issuerURL` is set) |
@@ -852,7 +854,8 @@ These tests use a gin engine with `httplog.Middleware(F7 logger)`, `middleware.E
 **TC-MIA-180: The chart and the application agree.** Helm (`chart_test.go` imports `internal/config` and `pkg/jwtauth`, as TC-MIA-172 does). Table of issuer lists, each with an external issuer `https://e.example.com` and audience `ext`:
 - For each row of TC-MIA-178 that the chart refuses: the application refuses it too. Write the list as an issuers file and call `config.Load(config.ProcessServe)` with `AUTH_ISSUERS_FILE`, `AUTH_EXTERNAL_ISSUER_URL`, and `AUTH_EXTERNAL_AUDIENCE`. For the name `external`, `config.Load` succeeds, and `jwtauth.New` with the external issuer and the entries gives `duplicate issuer name "external"` (BR-MIA-24).
 - For each control row of TC-MIA-178: both accept it.
-- Known gap, asserted so that a change is visible: `issuerURL=https://x/a b` passes the chart, and `config.Load` refuses it (BR-MIA-04 rule 4). The test name says "known gap".
+- The rows of TC-MIA-178 with a scheme in uppercase or a character outside RFC 3986 (`HTTPS://x.example.com`, `https://x/a b`, `https://x/é`, `https://x/a<b`): both refuse them. The controls `https://x/%41`, `https://x/%7Euser`, `https://x/a!b`, `https://x/(a)`: both accept them.
+- Known gap, asserted so that a change is visible: `issuerURL=https://a!b@x.example.com` (a userinfo part) passes the chart, and `config.Load` refuses it (BR-MIA-04 rule 4). The test name says "known gap".
 - Rules: BR-MIA-04, BR-MIA-24, BR-MIA-83, BR-MIA-84. NFR-MIA-U3.
 
 ## 10. Performance (`internal/auth`, `pkg/jwtauth`)

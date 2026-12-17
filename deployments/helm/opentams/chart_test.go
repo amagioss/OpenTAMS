@@ -878,6 +878,14 @@ func Test_TC_MIA_178_TemplatesRefuseCrossEntryRules(t *testing.T) {
 			want string
 		}{"issuerURL " + u, oneIssuer("a", u, "opentams"), "unable to parse url:"})
 	}
+	const notCanonical = `auth.internal.issuers[0]: issuerURL must have a lowercase scheme and only RFC 3986 URL characters, got "%s"`
+	for _, u := range []string{"HTTPS://x.example.com", "Https://x.example.com", "https://x/a b", "https://x/é", "https://x/a<b", "https://x/a|b"} {
+		refused = append(refused, struct {
+			name string
+			set  []string
+			want string
+		}{"issuerURL " + u, oneIssuer("a", u, "opentams"), strings.Replace(notCanonical, "%s", u, 1)})
+	}
 	for _, tc := range refused {
 		set := append(slices.Clone(external), tc.set...)
 		t.Run(tc.name, func(t *testing.T) {
@@ -903,6 +911,12 @@ func Test_TC_MIA_178_TemplatesRefuseCrossEntryRules(t *testing.T) {
 		{"trailing slash is a different URL", withSets(oneIssuer("a", "https://a.example.com", "opentams"), second("b", "https://a.example.com/")...)},
 		{"development without external", append([]string{"app.env=development", "auth.external.issuerURL=", "auth.external.audience="},
 			oneIssuer("a", "https://e.example.com", "ext")...)},
+	}
+	for _, u := range []string{"https://x/%41", "https://x/%7Euser", "https://x/a!b", "https://x/(a)", "https://IDP.example.com/id/ABC"} {
+		accepted = append(accepted, struct {
+			name string
+			set  []string
+		}{"issuerURL " + u, append(slices.Clone(external), oneIssuer("a", u, "opentams")...)})
 	}
 	for _, tc := range accepted {
 		t.Run("control "+tc.name, func(t *testing.T) {
@@ -1050,7 +1064,8 @@ func Test_TC_MIA_180_ChartAndApplicationAgree(t *testing.T) {
 			[]any{entry("a", "https://a.example.com", "opentams"), entry("b", "https://a.example.com", "opentams")}},
 		{"same pair as external", oneIssuer("a", extURL, extAud), []any{entry("a", extURL, extAud)}},
 	}
-	for _, u := range []string{"ftp://x", "https://", "/path", "https://x/y?a=1", "https://x/y?", "https://x/y#f", "://x", "https://a b"} {
+	for _, u := range []string{"ftp://x", "https://", "/path", "https://x/y?a=1", "https://x/y?", "https://x/y#f", "://x", "https://a b",
+		"HTTPS://x.example.com", "https://x/a b", "https://x/é", "https://x/a<b"} {
 		refused = append(refused, struct {
 			name    string
 			set     []string
@@ -1097,6 +1112,13 @@ func Test_TC_MIA_180_ChartAndApplicationAgree(t *testing.T) {
 			"auth.internal.issuers[1].audience=opentams", "auth.internal.issuers[1].allowedSubjects[0]=svc-b")...),
 			[]any{entry("a", "https://a.example.com", "opentams"), entry("b", "https://a.example.com/", "opentams")}},
 	}
+	for _, u := range []string{"https://x/%41", "https://x/%7Euser", "https://x/a!b", "https://x/(a)"} {
+		accepted = append(accepted, struct {
+			name    string
+			set     []string
+			entries []any
+		}{"issuerURL " + u, append(slices.Clone(external), oneIssuer("a", u, "opentams")...), []any{entry("a", u, "opentams")}})
+	}
 	for _, tc := range accepted {
 		t.Run("control "+tc.name, func(t *testing.T) {
 			if err := renderErr(t, tc.set...); err != nil {
@@ -1121,9 +1143,10 @@ func Test_TC_MIA_180_ChartAndApplicationAgree(t *testing.T) {
 		}
 	})
 
-	// A space inside the URL passes the chart and config.Load refuses it (BR-MIA-04 rule 4).
-	t.Run("KnownGap issuerURL with a space in the path", func(t *testing.T) {
-		const u = "https://x/a b"
+	// Go rewrites some characters of a userinfo part, and the chart does not
+	// check it: the URL passes the chart and config.Load refuses it (BR-MIA-84).
+	t.Run("KnownGap issuerURL with a sub-delimiter in the userinfo", func(t *testing.T) {
+		const u = "https://a!b@x.example.com"
 		if err := renderErr(t, append(slices.Clone(external), oneIssuer("a", u, "opentams")...)...); err != nil {
 			t.Errorf("known gap closed in the chart: render now refuses: %v", err)
 		}

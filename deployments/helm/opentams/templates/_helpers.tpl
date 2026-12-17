@@ -108,6 +108,9 @@ cannot express. Comparisons are exact string comparisons, as in the application.
   {{- if or (not (has $u.scheme (list "http" "https"))) (eq $u.host "") (contains "?" $e.issuerURL) (contains "#" $e.issuerURL) -}}
     {{- fail (printf "%s: issuerURL must be an absolute http or https URL with no query or fragment, got %q" $p $e.issuerURL) -}}
   {{- end -}}
+  {{- if or (not (hasPrefix (printf "%s://" $u.scheme) $e.issuerURL)) (not (regexMatch `^[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+$` $e.issuerURL)) -}}
+    {{- fail (printf "%s: issuerURL must have a lowercase scheme and only RFC 3986 URL characters, got %q" $p $e.issuerURL) -}}
+  {{- end -}}
   {{- if hasKey $urls $e.issuerURL -}}
     {{- fail (printf "%s: issuerURL duplicates issuers[%v]" $p (get $urls $e.issuerURL)) -}}
   {{- end -}}

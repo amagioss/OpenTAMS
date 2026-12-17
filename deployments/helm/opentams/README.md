@@ -224,7 +224,7 @@ the failure.
 
 Two cases pass the chart and stop the server at startup:
 
-- An `issuerURL` that Go changes when it parses it. For example, a space in the path.
+- An `issuerURL` with a user name in it that Go changes when it parses it, for example `https://a!b@idp.example.com`. Issuer URLs do not contain a user name.
 - An `extraEnv` entry that sets `AUTH_EXTERNAL_ISSUER_URL` or `AUTH_EXTERNAL_AUDIENCE`. The chart compares the list with `auth.external`, not with this value.
 
 Do not set these two variables in `extraEnv`. Use `auth.external`.

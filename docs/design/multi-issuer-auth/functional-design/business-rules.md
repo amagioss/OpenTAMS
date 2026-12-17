@@ -524,7 +524,7 @@ Remove the current `fail` checks for `auth.internal` from `opentams.validate` (`
 
 1. Its `name` is equal to the `name` of an earlier entry.
 2. Its `name` is `external` (BR-MIA-24).
-3. Its `issuerURL` does not parse with Sprig `urlParse`, its scheme is not `http` or `https`, its host is empty, or the text contains `?` or `#` (BR-MIA-04 rule 4).
+3. Its `issuerURL` does not parse with Sprig `urlParse`, its scheme is not `http` or `https`, its host is empty, or the text contains `?` or `#` (BR-MIA-04 rule 4). Or its `issuerURL` does not start with the scheme in lowercase (`http://` or `https://`), or it has a character that is not in the URL characters of RFC 3986 (`A-Z a-z 0-9 - . _ ~ : / ? # [ ] @ ! $ & ' ( ) * + , ; = %`). These are the changes that Go makes in `url.URL.String()`: it writes the scheme in lowercase, and it percent-encodes the other characters (BR-MIA-04 rule 4, last part).
 4. Its `issuerURL` is equal to the `issuerURL` of an earlier entry.
 5. `auth.external.issuerURL` is not empty, and the entry has the same `issuerURL` and the same `audience` as `auth.external` (BR-MIA-04 rule 8).
 
@@ -534,8 +534,10 @@ All comparisons are exact string comparisons, as in the application. `urlParse` 
 
 The application keeps all its checks (BR-MIA-04, BR-MIA-24). Two cases pass the chart and still stop the server at startup:
 
-- An `issuerURL` that Go changes when it parses it (BR-MIA-04 rule 4, last part), for example a space or a non-ASCII character in the path. The template cannot repeat this check: Sprig `urlJoin` drops the raw path, so the template refuses URLs that the application accepts.
+- An `issuerURL` with a userinfo part that Go changes when it parses it, for example `https://a!b@idp` (Go percent-encodes `!` in a userinfo part). Issuer URLs do not have a userinfo part (RFC 3986 section 3.2.1 deprecates it).
 - An `extraEnv` entry that sets `AUTH_EXTERNAL_ISSUER_URL` or `AUTH_EXTERNAL_AUDIENCE`. `extraEnv` comes after the variables of the chart (`_helpers.tpl:202-204`). Check 5 compares with `auth.external`, not with this value.
+
+*Decision: check the last part of rule 3 with the URL characters of RFC 3986, and not with a round trip (`urlJoin (urlParse x)` equal to `x`). Rationale: Sprig `urlParse` gives the decoded path and drops the raw path that Go keeps, so a round trip refuses URLs that the application accepts (`https://x/%41`, `https://x/a!b`). A test with 200,000 random URLs found no URL that this check refuses and the application accepts. Rejected: a copy of the rules of `net/url` for each part of the URL in the template.*
 
 The chart README documents both cases.
 

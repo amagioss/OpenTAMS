@@ -153,6 +153,7 @@ When the list is empty, the chart renders none of these objects. The `gc` Deploy
 | Name `external` | `auth.internal.issuers[<i>]: name "external" is reserved for the external issuer` |
 | Same pair as the external issuer | `auth.internal.issuers[<i>]: issuerURL and audience must not equal auth.external.issuerURL and auth.external.audience` |
 | URL scheme, host, `?`, or `#` | `auth.internal.issuers[<i>]: issuerURL must be an absolute http or https URL with no query or fragment, got "<value>"` |
+| URL scheme not in lowercase, or a character outside the RFC 3986 URL characters | `auth.internal.issuers[<i>]: issuerURL must have a lowercase scheme and only RFC 3986 URL characters, got "<value>"` |
 | URL does not parse | The Sprig error, which contains `unable to parse url:` and the Go error |
 
 ## 4. HTTP responses
@@ -382,4 +383,4 @@ The documentation must give these items. Do not add guidance about the choice of
 4. **IdP grant caveat.** The allowlist has subjects only. An IdP that gives tokens for this audience to more subjects than intended does not open access, because each subject must be on the list. An IdP that lets a client choose its own `sub` value defeats the allowlist. Use an issuer that controls the `sub` claim.
 5. **TTL.** `AUTH_JWKS_TTL` is also the longest time that the server trusts a key after the IdP removes it (4 × TTL during an IdP outage). The server reads the keys at startup in the background, and again on an unknown `kid`, at most once each 30 s.
 6. **Client behaviour.** On 503 with `Retry-After`, wait that number of seconds plus a random delay, and then send the request again.
-7. **Chart checks (chart README).** `helm template`, `helm install`, and `helm upgrade` refuse a bad issuer list before they change an object (section 3.1). `helm lint` shows the failure as an INFO line and exits 0. Two cases pass the chart and stop the server at startup: an `issuerURL` that Go changes when it parses it (for example, a space in the path), and an `extraEnv` entry that sets `AUTH_EXTERNAL_ISSUER_URL` or `AUTH_EXTERNAL_AUDIENCE`. Do not set these two variables in `extraEnv`. Use `auth.external`.
+7. **Chart checks (chart README).** `helm template`, `helm install`, and `helm upgrade` refuse a bad issuer list before they change an object (section 3.1). `helm lint` shows the failure as an INFO line and exits 0. Two cases pass the chart and stop the server at startup: an `issuerURL` with a userinfo part that Go changes when it parses it (for example `https://a!b@idp`), and an `extraEnv` entry that sets `AUTH_EXTERNAL_ISSUER_URL` or `AUTH_EXTERNAL_AUDIENCE`. Do not set these two variables in `extraEnv`. Use `auth.external`.
